@@ -1,8 +1,8 @@
 import { FormEvent, useState, MouseEvent } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Eye, EyeOff, AlertCircle } from 'lucide-react'
+import { Eye, EyeOff, AlertCircle, CheckCircle2 } from 'lucide-react'
 import SteamMark from './SteamMark'
-import { loginUser, loginWithGoogle, firebaseErrorMessage } from '../lib/authService'
+import { loginUser, loginWithGoogle, resetPassword, firebaseErrorMessage } from '../lib/authService'
 import type { UserProfile } from '../types'
 
 interface LoginProps {
@@ -27,6 +27,8 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [googleLoading, setGoogleLoading] = useState(false)
+  const [resetLoading, setResetLoading] = useState(false)
+  const [resetSent, setResetSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function handleSubmit(e: FormEvent) {
@@ -59,6 +61,26 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
       const code = (err as { code?: string }).code ?? ''
       setError(firebaseErrorMessage(code))
       setGoogleLoading(false)
+    }
+  }
+
+  async function handleForgotPassword(e: MouseEvent<HTMLAnchorElement>) {
+    e.preventDefault()
+    setResetSent(false)
+    if (!identifier.trim()) {
+      setError('Enter your email above, then tap "Forgot?" again.')
+      return
+    }
+    setResetLoading(true)
+    setError(null)
+    try {
+      await resetPassword(identifier.trim())
+      setResetSent(true)
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code ?? ''
+      setError(firebaseErrorMessage(code))
+    } finally {
+      setResetLoading(false)
     }
   }
 
@@ -113,21 +135,21 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: 'easeOut' }}
-          className="w-full max-w-sm"
+          className="w-full max-w-md"
         >
           <div className="mb-8 flex items-center gap-2 lg:hidden">
             <SteamMark className="h-7 w-7" />
             <span className="font-display text-xl font-medium text-charcoal-900">KANA</span>
           </div>
 
-          <h1 className="font-display text-3xl font-medium tracking-tight text-charcoal-900">
+          <h1 className="font-display text-4xl font-medium tracking-tight text-charcoal-900">
             Welcome back
           </h1>
-          <p className="mt-2 font-body text-[15px] text-charcoal-900/70">
+          <p className="mt-2 font-body text-base text-charcoal-900/70">
             Log in to order, cook, deliver, or manage KANA.
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
             <motion.div variants={fieldMotion} initial="hidden" animate="show" custom={0}>
               <label htmlFor="identifier" className="mb-1.5 block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
                 Email
@@ -138,7 +160,10 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
                 required
                 autoComplete="off"
                 value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
+                onChange={(e) => {
+                  setIdentifier(e.target.value)
+                  setResetSent(false)
+                }}
                 placeholder="you@example.com"
                 className="input-field"
               />
@@ -149,8 +174,13 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
                 <label htmlFor="password" className="block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
                   Password
                 </label>
-                <a href="#" className="font-body text-[13px] font-semibold text-gold-500 hover:text-chili-500">
-                  Forgot?
+                <a
+                  href="#"
+                  onClick={handleForgotPassword}
+                  aria-disabled={resetLoading}
+                  className="font-body text-[13px] font-semibold text-gold-500 hover:text-chili-500"
+                >
+                  {resetLoading ? 'Sending…' : 'Forgot?'}
                 </a>
               </div>
               <div className="relative">
@@ -174,6 +204,23 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
                 </button>
               </div>
             </motion.div>
+
+            {/* Reset confirmation */}
+            <AnimatePresence>
+              {resetSent && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="flex items-start gap-2 rounded-xl border border-gold-500/30 bg-gold-500/10 px-4 py-3"
+                >
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-gold-500" />
+                  <p className="font-body text-[13px] text-charcoal-900">
+                    Password reset email sent to {identifier}. Check your inbox.
+                  </p>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Error message */}
             <AnimatePresence>
