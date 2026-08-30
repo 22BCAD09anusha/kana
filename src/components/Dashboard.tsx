@@ -112,6 +112,7 @@ export default function Dashboard({ profile }: DashboardProps) {
     <div className="min-h-screen bg-cream-50">
       {/* ── Top nav ── */}
       <header className="sticky top-0 z-40 border-b border-charcoal-900/8 bg-cream-50/80 backdrop-blur-md">
+<<<<<<< HEAD
         <div className="flex w-full items-center justify-between px-5 py-4 sm:px-8 sm:py-5 md:px-12 lg:px-16 xl:px-20 2xl:px-28">
           <div className="flex items-center gap-3">
             <SteamMark className="h-9 w-9 sm:h-10 sm:w-10" />
@@ -123,6 +124,19 @@ export default function Dashboard({ profile }: DashboardProps) {
               <button className="relative flex h-11 w-11 items-center justify-center rounded-full bg-white border border-charcoal-900/10 text-charcoal-900/80 shadow-sm transition hover:text-chili-500 hover:border-chili-500/30 sm:h-12 sm:w-12">
                 <ShoppingCart className="h-6 w-6" />
                 <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-chili-500 font-mono text-[10px] font-bold text-white shadow-sm">
+=======
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <SteamMark className="h-7 w-7" />
+            <span className="font-display text-xl font-medium text-charcoal-900">KANA</span>
+          </div>
+
+          <div className="flex items-center gap-4">
+            {profile.role === 'customer' && (
+              <button className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white border border-charcoal-900/10 text-charcoal-900/80 shadow-sm transition hover:text-chili-500 hover:border-chili-500/30">
+                <ShoppingCart className="h-5 w-5" />
+                <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-chili-500 font-mono text-[9px] font-bold text-white shadow-sm">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                   2
                 </span>
               </button>
@@ -131,7 +145,11 @@ export default function Dashboard({ profile }: DashboardProps) {
             {/* Avatar */}
             <button 
               onClick={() => setIsProfileOpen(true)}
+<<<<<<< HEAD
               className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-gold-400 to-gold-600 font-body text-base font-bold text-ink-950 shadow-md transition hover:scale-105 sm:h-12 sm:w-12 sm:text-lg"
+=======
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-gold-400 to-gold-600 font-body text-[14px] font-bold text-ink-950 shadow-md transition hover:scale-105"
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
             >
               {initials}
             </button>
@@ -143,19 +161,28 @@ export default function Dashboard({ profile }: DashboardProps) {
       {profile.role === 'customer' ? (
         <CustomerDashboard profile={profile} />
       ) : (
+<<<<<<< HEAD
         <main className="w-full px-5 py-8 sm:px-8 sm:py-10 md:px-12 lg:px-16 xl:px-20 2xl:px-28">
+=======
+        <main className="mx-auto max-w-5xl px-6 py-10">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
           {/* ── Hero welcome ── */}
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5 }}
+<<<<<<< HEAD
             className="relative mb-8 overflow-hidden rounded-2xl bg-ink-950 p-8 text-cream-50 sm:p-10"
+=======
+            className="relative mb-8 overflow-hidden rounded-2xl bg-ink-950 p-8 text-cream-50"
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
           >
             {/* Background gradient orb */}
             <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-gradient-to-br from-gold-400/25 to-transparent blur-3xl" />
             <div className="pointer-events-none absolute -bottom-8 left-24 h-48 w-48 rounded-full bg-gradient-to-tr from-chili-500/15 to-transparent blur-2xl" />
 
             <div className="relative">
+<<<<<<< HEAD
               <p className="font-mono text-xs uppercase tracking-widest text-gold-400/80">
                 {greeting}
               </p>
@@ -168,6 +195,20 @@ export default function Dashboard({ profile }: DashboardProps) {
               <div className={`mt-5 inline-flex items-center gap-2 rounded-full border ${config.border} ${config.bg} px-4 py-1.5`}>
                 <RoleIcon className={`h-4 w-4 ${config.text}`} />
                 <span className={`font-mono text-xs font-semibold uppercase tracking-widest ${config.text}`}>
+=======
+              <p className="font-mono text-[11px] uppercase tracking-widest text-gold-400/80">
+                {greeting}
+              </p>
+              <h1 className="mt-1.5 font-display text-4xl font-medium tracking-tight">
+                {profile.name} 👋
+              </h1>
+              <p className="mt-2 font-body text-[15px] text-cream-50/70">{config.tagline}</p>
+
+              {/* Role badge */}
+              <div className={`mt-5 inline-flex items-center gap-2 rounded-full border ${config.border} ${config.bg} px-4 py-1.5`}>
+                <RoleIcon className={`h-3.5 w-3.5 ${config.text}`} />
+                <span className={`font-mono text-[11px] font-semibold uppercase tracking-widest ${config.text}`}>
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                   {config.label}
                 </span>
               </div>
@@ -183,10 +224,17 @@ export default function Dashboard({ profile }: DashboardProps) {
                 initial="hidden"
                 animate="show"
                 custom={i + 1}
+<<<<<<< HEAD
                 className="rounded-2xl border border-charcoal-900/8 bg-white p-5 shadow-sm sm:p-6"
               >
                 <p className="font-display text-3xl font-medium text-charcoal-900 sm:text-4xl">{stat.value}</p>
                 <p className="mt-1 font-mono text-xs uppercase tracking-wide text-charcoal-900/50">
+=======
+                className="rounded-2xl border border-charcoal-900/8 bg-white p-5 shadow-sm"
+              >
+                <p className="font-display text-3xl font-medium text-charcoal-900">{stat.value}</p>
+                <p className="mt-1 font-mono text-[11px] uppercase tracking-wide text-charcoal-900/50">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                   {stat.label}
                 </p>
               </motion.div>
@@ -200,13 +248,20 @@ export default function Dashboard({ profile }: DashboardProps) {
               initial="hidden"
               animate="show"
               custom={4}
+<<<<<<< HEAD
               className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm sm:p-7"
             >
               <p className="font-mono text-xs uppercase tracking-widest text-charcoal-900/50">
+=======
+              className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm"
+            >
+              <p className="font-mono text-[11px] uppercase tracking-widest text-charcoal-900/50">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                 Account details
               </p>
               <div className="mt-4 space-y-3">
                 <div>
+<<<<<<< HEAD
                   <p className="font-mono text-[11px] uppercase tracking-wide text-charcoal-900/40">Name</p>
                   <p className="mt-0.5 font-body text-base font-semibold text-charcoal-900">{profile.name}</p>
                 </div>
@@ -217,6 +272,18 @@ export default function Dashboard({ profile }: DashboardProps) {
                 <div>
                   <p className="font-mono text-[11px] uppercase tracking-wide text-charcoal-900/40">Role</p>
                   <p className={`mt-0.5 font-body text-base font-semibold ${config.text}`}>{config.label}</p>
+=======
+                  <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Name</p>
+                  <p className="mt-0.5 font-body text-[15px] font-semibold text-charcoal-900">{profile.name}</p>
+                </div>
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Email</p>
+                  <p className="mt-0.5 font-body text-[15px] text-charcoal-900">{profile.email}</p>
+                </div>
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Role</p>
+                  <p className={`mt-0.5 font-body text-[15px] font-semibold ${config.text}`}>{config.label}</p>
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                 </div>
               </div>
             </motion.div>
@@ -228,9 +295,15 @@ export default function Dashboard({ profile }: DashboardProps) {
                 initial="hidden"
                 animate="show"
                 custom={5}
+<<<<<<< HEAD
                 className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm sm:p-7"
               >
                 <p className="font-mono text-xs uppercase tracking-widest text-charcoal-900/50">
+=======
+                className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm"
+              >
+                <p className="font-mono text-[11px] uppercase tracking-widest text-charcoal-900/50">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                   FSSAI Certificate
                 </p>
 
@@ -240,16 +313,28 @@ export default function Dashboard({ profile }: DashboardProps) {
                       {profile.fssaiVerified ? (
                         <>
                           <CheckCircle2 className="h-5 w-5 text-green-500" />
+<<<<<<< HEAD
                           <span className="font-body text-base font-semibold text-green-600">Verified</span>
+=======
+                          <span className="font-body text-[14px] font-semibold text-green-600">Verified</span>
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                         </>
                       ) : (
                         <>
                           <Clock className="h-5 w-5 text-gold-500" />
+<<<<<<< HEAD
                           <span className="font-body text-base font-semibold text-gold-600">Under review</span>
                         </>
                       )}
                     </div>
                     <p className="mt-2 font-body text-sm text-charcoal-900/60">
+=======
+                          <span className="font-body text-[14px] font-semibold text-gold-600">Under review</span>
+                        </>
+                      )}
+                    </div>
+                    <p className="mt-2 font-body text-[13px] text-charcoal-900/60">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                       {profile.fssaiVerified
                         ? 'Your kitchen displays a verified trust badge.'
                         : 'Your certificate has been uploaded and is being reviewed by our team.'}
@@ -258,19 +343,32 @@ export default function Dashboard({ profile }: DashboardProps) {
                       href={profile.fssaiUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+<<<<<<< HEAD
                       className="mt-4 inline-flex items-center gap-1.5 font-body text-sm font-semibold text-gold-600 hover:text-chili-500"
                     >
                       View uploaded certificate
                       <ExternalLink className="h-4 w-4" />
+=======
+                      className="mt-4 inline-flex items-center gap-1.5 font-body text-[13px] font-semibold text-gold-600 hover:text-chili-500"
+                    >
+                      View uploaded certificate
+                      <ExternalLink className="h-3.5 w-3.5" />
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                     </a>
                   </div>
                 ) : (
                   <div className="mt-4">
                     <div className="flex items-center gap-2">
                       <div className="h-2 w-2 rounded-full bg-charcoal-900/20" />
+<<<<<<< HEAD
                       <span className="font-body text-base text-charcoal-900/50">Not uploaded</span>
                     </div>
                     <p className="mt-2 font-body text-sm text-charcoal-900/60">
+=======
+                      <span className="font-body text-[14px] text-charcoal-900/50">Not uploaded</span>
+                    </div>
+                    <p className="mt-2 font-body text-[13px] text-charcoal-900/60">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                       Uploading a valid FSSAI certificate adds a trust badge to your kitchen profile and builds customer confidence.
                     </p>
                   </div>
@@ -283,13 +381,21 @@ export default function Dashboard({ profile }: DashboardProps) {
                 initial="hidden"
                 animate="show"
                 custom={5}
+<<<<<<< HEAD
                 className="flex items-center justify-center rounded-2xl border border-dashed border-charcoal-900/15 bg-cream-100/50 p-6 sm:p-7"
+=======
+                className="flex items-center justify-center rounded-2xl border border-dashed border-charcoal-900/15 bg-cream-100/50 p-6"
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
               >
                 <div className="text-center">
                   <div className={`mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${config.color}`}>
                     <RoleIcon className="h-6 w-6 text-white" />
                   </div>
+<<<<<<< HEAD
                   <p className="font-body text-sm text-charcoal-900/50">
+=======
+                  <p className="font-body text-[13px] text-charcoal-900/50">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                     More features coming soon for {config.label}s.
                   </p>
                 </div>
@@ -338,7 +444,11 @@ export default function Dashboard({ profile }: DashboardProps) {
                     {initials}
                   </div>
                   <h3 className="font-display text-2xl font-semibold text-charcoal-900">{profile.name}</h3>
+<<<<<<< HEAD
                   <p className="mt-1 font-body text-base text-charcoal-900/60">{profile.email}</p>
+=======
+                  <p className="mt-1 font-body text-[15px] text-charcoal-900/60">{profile.email}</p>
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                   
                   <div className={`mt-4 inline-flex items-center gap-1.5 rounded-full border ${config.border} ${config.bg} px-3 py-1`}>
                     <RoleIcon className={`h-3.5 w-3.5 ${config.text}`} />
@@ -353,8 +463,13 @@ export default function Dashboard({ profile }: DashboardProps) {
                   <p className="font-mono text-[10px] uppercase tracking-widest text-charcoal-900/50">Your Activity</p>
                   {config.stats.map(stat => (
                     <div key={stat.label} className="flex items-center justify-between">
+<<<<<<< HEAD
                       <span className="font-body text-sm text-charcoal-900/80">{stat.label}</span>
                       <span className="font-body text-base font-semibold text-charcoal-900">{stat.value}</span>
+=======
+                      <span className="font-body text-[14px] text-charcoal-900/80">{stat.label}</span>
+                      <span className="font-body text-[15px] font-semibold text-charcoal-900">{stat.value}</span>
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                     </div>
                   ))}
                 </div>
@@ -364,7 +479,11 @@ export default function Dashboard({ profile }: DashboardProps) {
                 <button
                   onClick={handleLogout}
                   disabled={loggingOut}
+<<<<<<< HEAD
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-charcoal-900 px-4 py-3.5 font-body text-sm font-semibold text-white transition hover:bg-charcoal-800 disabled:opacity-50"
+=======
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-charcoal-900 px-4 py-3.5 font-body text-[14px] font-semibold text-white transition hover:bg-charcoal-800 disabled:opacity-50"
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                 >
                   <LogOut className="h-4 w-4" />
                   {loggingOut ? 'Signing out…' : 'Sign out'}
@@ -376,4 +495,8 @@ export default function Dashboard({ profile }: DashboardProps) {
       </AnimatePresence>
     </div>
   )
+<<<<<<< HEAD
 }
+=======
+}
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44

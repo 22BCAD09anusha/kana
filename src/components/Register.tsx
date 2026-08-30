@@ -3,7 +3,17 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Eye, EyeOff, Upload, X, AlertCircle } from 'lucide-react'
 import SteamMark from './SteamMark'
 import { UserRole, UserProfile, ROLE_OPTIONS } from '../types'
+<<<<<<< HEAD
 import { registerUser, logoutUser, firebaseErrorMessage } from '../lib/authService'
+=======
+import {
+  registerUser,
+  logoutUser,
+  firebaseErrorMessage,
+  validateFssaiNumber,
+  validateFssaiFile,
+} from '../lib/authService'
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
 
 interface RegisterProps {
   onNavigateLogin?: () => void
@@ -23,26 +33,62 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [fssaiFile, setFssaiFile] = useState<File | null>(null)
+<<<<<<< HEAD
+=======
+  const [fssaiNumber, setFssaiNumber] = useState('')
+  const [fssaiFileError, setFssaiFileError] = useState<string | null>(null)
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
   const [agreedToTerms, setAgreedToTerms] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const passwordsMismatch = confirmPassword.length > 0 && password !== confirmPassword
+<<<<<<< HEAD
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (passwordsMismatch || !agreedToTerms) return
+=======
+  const cookNeedsFssai = role === 'cook' && (!fssaiFile || !fssaiNumber.trim())
+
+  function handleFileChange(file: File | null) {
+    setFssaiFileError(null)
+    if (file) {
+      const err = validateFssaiFile(file)
+      if (err) {
+        setFssaiFileError(err)
+        setFssaiFile(null)
+        return
+      }
+    }
+    setFssaiFile(file)
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (passwordsMismatch || !agreedToTerms || cookNeedsFssai) return
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
 
     setLoading(true)
     setError(null)
 
     try {
+<<<<<<< HEAD
       await registerUser(name, identifier, password, role, fssaiFile)
+=======
+      await registerUser(name, identifier, password, role, fssaiFile, fssaiNumber)
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
       await logoutUser()
       if (onNavigateLogin) onNavigateLogin()
     } catch (err: unknown) {
       const code = (err as { code?: string }).code ?? ''
+<<<<<<< HEAD
       setError(firebaseErrorMessage(code))
+=======
+      const message = (err as { message?: string }).message ?? ''
+      // FSSAI validation errors carry their own human-readable message
+      setError(code.startsWith('fssai/') ? message : firebaseErrorMessage(code))
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
       setLoading(false)
     }
   }
@@ -55,22 +101,37 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: 'easeOut' }}
+<<<<<<< HEAD
           className="w-full max-w-sm"
+=======
+          className="w-full max-w-md"
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
         >
           <div className="mb-8 flex items-center gap-2 lg:hidden">
             <SteamMark className="h-7 w-7" />
             <span className="font-display text-xl font-medium text-charcoal-900">KANA</span>
           </div>
 
+<<<<<<< HEAD
           <h1 className="font-display text-3xl font-medium tracking-tight text-charcoal-900">
             Create your account
           </h1>
           <p className="mt-2 font-body text-[15px] text-charcoal-900/70">
+=======
+          <h1 className="font-display text-4xl font-medium tracking-tight text-charcoal-900">
+            Create your account
+          </h1>
+          <p className="mt-2 font-body text-base text-charcoal-900/70">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
             Join KANA as a customer, cook, delivery partner, or admin.
           </p>
 
 
+<<<<<<< HEAD
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+=======
+          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
             <motion.div variants={fieldMotion} initial="hidden" animate="show" custom={0}>
               <label htmlFor="name" className="mb-1.5 block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
                 Full name
@@ -146,7 +207,11 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
                 />
               </div>
             </motion.div>
+<<<<<<< HEAD
             
+=======
+
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
             <motion.div variants={fieldMotion} initial="hidden" animate="show" custom={3}>
               <label htmlFor="role" className="mb-1.5 block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
                 Account Type
@@ -179,18 +244,50 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
                 >
                   <div className="rounded-xl border border-dashed border-gold-500/40 bg-cream-100 p-4">
                     <p className="font-mono text-[11px] uppercase tracking-wide text-charcoal-900/80">
+<<<<<<< HEAD
                       FSSAI certificate <span className="text-charcoal-600/60 normal-case">(optional)</span>
                     </p>
                     <p className="mt-1 font-body text-[13px] text-charcoal-900/60">
                       Kitchens with a verified FSSAI certificate get a trust badge on their profile.
                     </p>
 
+=======
+                      FSSAI certificate <span className="text-chili-500 normal-case">(required)</span>
+                    </p>
+                    <p className="mt-1 font-body text-[13px] text-charcoal-900/60">
+                      Home cooks must provide a valid FSSAI license number and certificate before they can list a kitchen.
+                    </p>
+
+                    <div className="mt-3">
+                      <label htmlFor="fssai-number" className="mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-wide text-charcoal-900/70">
+                        FSSAI license number
+                      </label>
+                      <input
+                        id="fssai-number"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={fssaiNumber}
+                        onChange={(e) => setFssaiNumber(e.target.value.replace(/\D/g, ''))}
+                        placeholder="14-digit number"
+                        className="input-field"
+                      />
+                      {fssaiNumber.length > 0 && validateFssaiNumber(fssaiNumber) && (
+                        <p className="mt-1 font-body text-[12px] text-chili-500">{validateFssaiNumber(fssaiNumber)}</p>
+                      )}
+                    </div>
+
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                     {fssaiFile ? (
                       <div className="mt-3 flex items-center justify-between rounded-lg bg-white px-3 py-2">
                         <span className="truncate font-body text-[13px] text-charcoal-900">{fssaiFile.name}</span>
                         <button
                           type="button"
+<<<<<<< HEAD
                           onClick={() => setFssaiFile(null)}
+=======
+                          onClick={() => handleFileChange(null)}
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                           className="ml-2 text-charcoal-600/60 hover:text-charcoal-900"
                           aria-label="Remove file"
                         >
@@ -205,10 +302,20 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
                           type="file"
                           accept=".pdf,.jpg,.jpeg,.png"
                           className="hidden"
+<<<<<<< HEAD
                           onChange={(e) => setFssaiFile(e.target.files?.[0] ?? null)}
                         />
                       </label>
                     )}
+=======
+                          onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                    )}
+                    {fssaiFileError && (
+                      <p className="mt-2 font-body text-[12px] text-chili-500">{fssaiFileError}</p>
+                    )}
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                   </div>
                 </motion.div>
               )}
@@ -243,7 +350,11 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
 
             <button
               type="submit"
+<<<<<<< HEAD
               disabled={!agreedToTerms || loading}
+=======
+              disabled={!agreedToTerms || loading || cookNeedsFssai}
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
               className="btn-primary mt-1"
             >
               {loading ? (

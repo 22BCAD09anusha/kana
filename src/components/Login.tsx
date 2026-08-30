@@ -1,8 +1,14 @@
 import { FormEvent, useState, MouseEvent } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+<<<<<<< HEAD
 import { Eye, EyeOff, AlertCircle } from 'lucide-react'
 import SteamMark from './SteamMark'
 import { loginUser, loginWithGoogle, firebaseErrorMessage } from '../lib/authService'
+=======
+import { Eye, EyeOff, AlertCircle, CheckCircle2 } from 'lucide-react'
+import SteamMark from './SteamMark'
+import { loginUser, loginWithGoogle, resetPassword, firebaseErrorMessage } from '../lib/authService'
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
 import type { UserProfile } from '../types'
 
 interface LoginProps {
@@ -27,6 +33,11 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [googleLoading, setGoogleLoading] = useState(false)
+<<<<<<< HEAD
+=======
+  const [resetLoading, setResetLoading] = useState(false)
+  const [resetSent, setResetSent] = useState(false)
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
   const [error, setError] = useState<string | null>(null)
 
   async function handleSubmit(e: FormEvent) {
@@ -62,6 +73,29 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
     }
   }
 
+<<<<<<< HEAD
+=======
+  async function handleForgotPassword(e: MouseEvent<HTMLAnchorElement>) {
+    e.preventDefault()
+    setResetSent(false)
+    if (!identifier.trim()) {
+      setError('Enter your email above, then tap "Forgot?" again.')
+      return
+    }
+    setResetLoading(true)
+    setError(null)
+    try {
+      await resetPassword(identifier.trim())
+      setResetSent(true)
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code ?? ''
+      setError(firebaseErrorMessage(code))
+    } finally {
+      setResetLoading(false)
+    }
+  }
+
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
   return (
     <div className="grid min-h-screen w-full grid-cols-1 bg-cream-50 lg:grid-cols-2">
       {/* Brand panel */}
@@ -113,13 +147,18 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: 'easeOut' }}
+<<<<<<< HEAD
           className="w-full max-w-sm"
+=======
+          className="w-full max-w-md"
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
         >
           <div className="mb-8 flex items-center gap-2 lg:hidden">
             <SteamMark className="h-7 w-7" />
             <span className="font-display text-xl font-medium text-charcoal-900">KANA</span>
           </div>
 
+<<<<<<< HEAD
           <h1 className="font-display text-3xl font-medium tracking-tight text-charcoal-900">
             Welcome back
           </h1>
@@ -128,6 +167,16 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
           </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+=======
+          <h1 className="font-display text-4xl font-medium tracking-tight text-charcoal-900">
+            Welcome back
+          </h1>
+          <p className="mt-2 font-body text-base text-charcoal-900/70">
+            Log in to order, cook, deliver, or manage KANA.
+          </p>
+
+          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
             <motion.div variants={fieldMotion} initial="hidden" animate="show" custom={0}>
               <label htmlFor="identifier" className="mb-1.5 block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
                 Email
@@ -138,7 +187,14 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
                 required
                 autoComplete="off"
                 value={identifier}
+<<<<<<< HEAD
                 onChange={(e) => setIdentifier(e.target.value)}
+=======
+                onChange={(e) => {
+                  setIdentifier(e.target.value)
+                  setResetSent(false)
+                }}
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                 placeholder="you@example.com"
                 className="input-field"
               />
@@ -149,8 +205,18 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
                 <label htmlFor="password" className="block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
                   Password
                 </label>
+<<<<<<< HEAD
                 <a href="#" className="font-body text-[13px] font-semibold text-gold-500 hover:text-chili-500">
                   Forgot?
+=======
+                <a
+                  href="#"
+                  onClick={handleForgotPassword}
+                  aria-disabled={resetLoading}
+                  className="font-body text-[13px] font-semibold text-gold-500 hover:text-chili-500"
+                >
+                  {resetLoading ? 'Sending…' : 'Forgot?'}
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
                 </a>
               </div>
               <div className="relative">
@@ -175,6 +241,26 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
               </div>
             </motion.div>
 
+<<<<<<< HEAD
+=======
+            {/* Reset confirmation */}
+            <AnimatePresence>
+              {resetSent && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="flex items-start gap-2 rounded-xl border border-gold-500/30 bg-gold-500/10 px-4 py-3"
+                >
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-gold-500" />
+                  <p className="font-body text-[13px] text-charcoal-900">
+                    Password reset email sent to {identifier}. Check your inbox.
+                  </p>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+>>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
             {/* Error message */}
             <AnimatePresence>
               {error && (
