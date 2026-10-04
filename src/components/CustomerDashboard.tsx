@@ -1,14 +1,33 @@
 import { useState, useRef, useEffect } from 'react'
-<<<<<<< HEAD
-import { motion, AnimatePresence } from 'framer-motion'
-=======
 import { motion } from 'framer-motion'
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-import { Search, ChevronLeft, ChevronRight, Star, Clock, MapPin, SlidersHorizontal, ArrowRight } from 'lucide-react'
+import {
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  MapPin,
+  ArrowRight,
+  ShieldCheck,
+  Gift,
+  Percent,
+  X,
+  Sparkles,
+  Utensils,
+  Banknote,
+  Instagram,
+  Facebook,
+  Twitter,
+  Mic,
+  Star,
+} from 'lucide-react'
+import { fetchCooks } from '../lib/authService'
+import { fetchDishesByCook, type Dish } from '../lib/dishService'
+import SteamMark from './SteamMark'
 import type { UserProfile } from '../types'
 
 interface CustomerDashboardProps {
   profile: UserProfile
+  onProfileUpdate: (profile: UserProfile) => void
+  onOpenKitchen: (cook: UserProfile) => void
 }
 
 const CATEGORIES = [
@@ -22,155 +41,212 @@ const CATEGORIES = [
   { id: 'south_indian', name: 'South Indian', image: 'https://images.pexels.com/photos/2403391/pexels-photo-2403391.jpeg?auto=compress&cs=tinysrgb&w=600' },
 ]
 
-const FILTERS = ['Fast Delivery', 'Rating 4.0+', 'Pure Veg', 'Offers']
-
-const MOCK_KITCHENS = [
-  {
-    id: 'k1',
-    name: "Meher's Authentic Kitchen",
-    image: 'https://images.pexels.com/photos/16020573/pexels-photo-16020573.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.8,
-    time: '30-40 mins',
-    tags: ['North Indian', 'Biryani'],
-    location: '2.5 km away',
-    offer: 'Free delivery on first order'
-  },
-  {
-    id: 'k2',
-    name: "Rahul's Parotta Point",
-    image: 'https://images.pexels.com/photos/12737919/pexels-photo-12737919.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.5,
-    time: '25-30 mins',
-    tags: ['South Indian', 'Street Food', 'Pure Veg'],
-    location: '1.2 km away',
-  },
-  {
-    id: 'k3',
-    name: "Meera's Healthy Bowls",
-    image: 'https://images.pexels.com/photos/1640777/pexels-photo-1640777.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.9,
-    time: '35-45 mins',
-    tags: ['Healthy', 'Salads', 'Pure Veg'],
-    location: '3.0 km away',
-    offer: '20% OFF'
-  },
-  {
-    id: 'k4',
-    name: "The Rolling Pin",
-    image: 'https://images.pexels.com/photos/7138913/pexels-photo-7138913.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.3,
-    time: '20-30 mins',
-    tags: ['Chinese', 'Rolls', 'Fast Food'],
-    location: '1.8 km away',
-  },
-  {
-    id: 'k5',
-    name: "Auntie's Masala Dosa",
-    image: 'https://images.pexels.com/photos/12392915/pexels-photo-12392915.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.7,
-    time: '20-25 mins',
-    tags: ['South Indian', 'Breakfast', 'Pure Veg'],
-    location: '0.8 km away',
-    offer: '10% OFF'
-  },
-  {
-    id: 'k6',
-    name: "Priya's Punjabi Rasoi",
-    image: 'https://images.pexels.com/photos/33430559/pexels-photo-33430559.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.6,
-    time: '40-50 mins',
-    tags: ['Punjabi', 'Curries', 'Pure Veg'],
-    location: '4.2 km away',
-  },
-  {
-    id: 'k7',
-    name: "Nizam's Hyderabadi Hub",
-    image: 'https://images.pexels.com/photos/1624487/pexels-photo-1624487.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.9,
-    time: '35-45 mins',
-    tags: ['Mughlai', 'Biryani'],
-    location: '3.5 km away',
-    offer: 'Free Dessert'
-  },
-  {
-    id: 'k8',
-    name: "Mumbai Street Chat",
-    image: 'https://images.pexels.com/photos/11111603/pexels-photo-11111603.jpeg?auto=compress&cs=tinysrgb&w=800',
-    rating: 4.4,
-    time: '15-20 mins',
-    tags: ['Snacks', 'Chaat', 'Pure Veg'],
-    location: '1.0 km away',
-  }
+// Platform-wide promos — these are KANA's own offers, not claims about any
+// specific kitchen's pricing, so they don't need to be backed by cook data.
+const OFFERS = [
+  { id: 'first-order', title: 'Free delivery', subtitle: 'On your first order', icon: Gift, from: 'from-chili-500', to: 'to-chili-600' },
+  { id: 'refer', title: 'Refer & earn', subtitle: 'Give ₹100, get ₹100', icon: Percent, from: 'from-green-500', to: 'to-green-600' },
 ]
 
-<<<<<<< HEAD
-function getGreeting() {
-  const hour = new Date().getHours()
-  if (hour < 12) return 'Good morning'
-  if (hour < 17) return 'Good afternoon'
-  return 'Good evening'
+// A single, neutral placeholder used for every kitchen card until cooks can
+// upload a real cover photo — deliberately NOT randomized per-cook, so it
+// doesn't masquerade as a real photo of that kitchen.
+const KITCHEN_PLACEHOLDER_IMAGE =
+  'https://images.pexels.com/photos/8629187/pexels-photo-8629187.jpeg?auto=compress&cs=tinysrgb&w=800'
+
+// A kitchen counts as "new" for 14 days after its account was created — a
+// real signal read straight off the cook's own createdAt timestamp.
+const NEW_KITCHEN_WINDOW_DAYS = 14
+// "Budget friendly" means the kitchen's average dish price is at or below
+// this — a real number computed from that kitchen's own menu, not a guess.
+const BUDGET_FRIENDLY_THRESHOLD = 200
+
+// Very rough "near you" signal: true only when the cook's own free-text
+// kitchen area and the customer's saved location share a comma-separated
+// part (e.g. both mention "Bengaluru" or both mention "Indiranagar").
+// No fabricated distances — either we can say it looks nearby, or we say
+// nothing.
+//
+// savedLocation is now the customer's structured delivery address saved as
+// JSON (see OrderingPage.tsx) rather than a flat string, so it's unpacked
+// into its own comma-separated "area, city" text before comparing. Older
+// accounts may still have the legacy plain-text string, which is used as-is.
+function looksNearby(kitchenLocation: string | null, savedLocation: string | null): boolean {
+  if (!kitchenLocation || !savedLocation) return false
+  const partsA = kitchenLocation.toLowerCase().split(',').map((p) => p.trim()).filter(Boolean)
+  const partsB = savedLocationToText(savedLocation).toLowerCase().split(',').map((p) => p.trim()).filter(Boolean)
+  return partsA.some((a) => partsB.some((b) => a === b))
 }
 
-=======
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-export default function CustomerDashboard({ profile }: CustomerDashboardProps) {
+// Unpacks a saved delivery address (JSON, see OrderingPage.tsx) into a
+// comma-separated "area, city" string for the loose matching above. Falls
+// back to the raw string for legacy plain-text locations saved before that
+// change.
+function savedLocationToText(saved: string): string {
+  try {
+    const parsed = JSON.parse(saved)
+    if (parsed && typeof parsed === 'object' && 'pincode' in parsed) {
+      return [parsed.area, parsed.city].filter(Boolean).join(', ')
+    }
+  } catch {
+    // Not JSON — legacy plain-text location, use as-is.
+  }
+  return saved
+}
+
+// UserProfile.createdAt is typed `unknown` (see types.ts) since it's really
+// a Firestore Timestamp. Handle both the SDK Timestamp shape and a plain
+// Date without assuming either.
+function toDateSafe(value: unknown): Date | null {
+  if (!value) return null
+  if (value instanceof Date) return value
+  if (typeof value === 'object') {
+    const v = value as { toDate?: () => Date; seconds?: number }
+    if (typeof v.toDate === 'function') return v.toDate()
+    if (typeof v.seconds === 'number') return new Date(v.seconds * 1000)
+  }
+  return null
+}
+
+function isRecentlyJoined(createdAt: unknown): boolean {
+  const date = toDateSafe(createdAt)
+  if (!date) return false
+  const days = (Date.now() - date.getTime()) / (1000 * 60 * 60 * 24)
+  return days >= 0 && days <= NEW_KITCHEN_WINDOW_DAYS
+}
+
+// ── Hero headline: letter-by-letter reveal ──
+// staggerChildren on the parent drives each letter's entrance in sequence.
+const heroLetterContainer = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.028 } },
+}
+const heroLetter = {
+  hidden: { opacity: 0, y: 12 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.3, ease: 'easeOut' as const } },
+}
+
+// Renders text as one motion.span per character (spaces preserved as
+// non-breaking so they don't collapse). className is applied per-letter so
+// gradient/text-clip styling on "kitchens near you" still renders correctly.
+function AnimatedLetters({ text, className }: { text: string; className?: string }) {
+  return (
+    <>
+      {text.split('').map((char, i) => (
+        <motion.span key={i} variants={heroLetter} className={`inline-block ${className ?? ''}`}>
+          {char === ' ' ? '\u00A0' : char}
+        </motion.span>
+      ))}
+    </>
+  )
+}
+
+export default function CustomerDashboard({ profile, onProfileUpdate, onOpenKitchen }: CustomerDashboardProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [activeFilters, setActiveFilters] = useState<string[]>([])
   const [isHoveringSlider, setIsHoveringSlider] = useState(false)
-<<<<<<< HEAD
-  const [showCategories, setShowCategories] = useState(true)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const kitchensSectionRef = useRef<HTMLDivElement>(null)
 
-  // profile shape isn't fully known here, so fall back gracefully
-  const displayName = (profile as { name?: string } | undefined)?.name ?? 'there'
+  // Which "What's on your mind?" category is selected, if any. Cook profiles
+  // don't store a cuisine field (see types.ts), so this runs the category
+  // name through the same name/location search kitchens already support —
+  // a real, working filter, just not true cuisine matching yet.
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
 
-  // Detect scroll position to hide/show "What's on your mind" section
+  // Hero headline replay: bumping this key remounts the animated heading,
+  // so the letter-by-letter reveal plays again instead of only once on the
+  // very first load.
+  const [heroAnimKey, setHeroAnimKey] = useState(0)
+
+  const [cooks, setCooks] = useState<UserProfile[]>([])
+  const [kitchensLoading, setKitchensLoading] = useState(true)
+  const [kitchensError, setKitchensError] = useState<string | null>(null)
+
+  // Real per-kitchen menu data (dish count + price range) used instead of
+  // fabricated ratings or delivery times — see fetchDishesByCook.
+  const [dishesByCook, setDishesByCook] = useState<Map<string, Dish[]>>(new Map())
+  const [dishesLoading, setDishesLoading] = useState(true)
+
   useEffect(() => {
-    const handleScroll = () => {
-      // Hide when scrolled down more than 300px, show when closer to top
-      setShowCategories(window.scrollY < 300)
+    let cancelled = false
+    setKitchensLoading(true)
+    setKitchensError(null)
+    fetchCooks()
+      .then((data) => {
+        if (cancelled) return
+        setCooks(data)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setKitchensError('Could not load kitchens right now. Please try again.')
+      })
+      .finally(() => {
+        if (!cancelled) setKitchensLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
-    
-    window.addEventListener('scroll', handleScroll, { passive: true })
-    return () => window.removeEventListener('scroll', handleScroll)
   }, [])
 
-  // Auto-scroll logic for the categories slider
+  // Once we know which cooks exist, pull each one's real menu so cards can
+  // show an honest dish count and price range. Fine at the scale of a
+  // handful of kitchens; if the platform grows to hundreds of cooks this
+  // should become a denormalized dishCount/minPrice on the cook doc instead
+  // of N parallel reads.
   useEffect(() => {
-    let intervalId: ReturnType<typeof setInterval>
-    if (!isHoveringSlider && scrollRef.current && showCategories) {
-=======
-  const scrollRef = useRef<HTMLDivElement>(null)
+    if (cooks.length === 0) {
+      setDishesLoading(false)
+      return
+    }
+    let cancelled = false
+    setDishesLoading(true)
+    Promise.all(
+      cooks.map((cook) =>
+        fetchDishesByCook(cook.uid)
+          .then((dishes) => [cook.uid, dishes] as const)
+          .catch(() => [cook.uid, [] as Dish[]] as const)
+      )
+    )
+      .then((entries) => {
+        if (cancelled) return
+        setDishesByCook(new Map(entries))
+      })
+      .finally(() => {
+        if (!cancelled) setDishesLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [cooks])
+
+  // Replay the hero headline animation on a loop, not just once at mount.
+  useEffect(() => {
+    const intervalId = setInterval(() => {
+      setHeroAnimKey((k) => k + 1)
+    }, 7000)
+    return () => clearInterval(intervalId)
+  }, [])
 
   // Auto-scroll logic for the categories slider
   useEffect(() => {
     let intervalId: NodeJS.Timeout
     if (!isHoveringSlider && scrollRef.current) {
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
       intervalId = setInterval(() => {
         if (scrollRef.current) {
           scrollRef.current.scrollBy({ left: 1, behavior: 'auto' })
-          // Reset to start if reached the end to simulate infinite scroll
           if (scrollRef.current.scrollLeft >= scrollRef.current.scrollWidth - scrollRef.current.clientWidth - 10) {
             scrollRef.current.scrollLeft = 0
           }
         }
-      }, 30) // Speed of auto-scroll
+      }, 30)
     }
     return () => clearInterval(intervalId)
-<<<<<<< HEAD
-  }, [isHoveringSlider, showCategories])
+  }, [isHoveringSlider])
 
   function toggleFilter(filter: string) {
     setActiveFilters(prev =>
       prev.includes(filter)
-=======
-  }, [isHoveringSlider])
-
-  function toggleFilter(filter: string) {
-    setActiveFilters(prev => 
-      prev.includes(filter) 
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
         ? prev.filter(f => f !== filter)
         : [...prev, filter]
     )
@@ -183,390 +259,512 @@ export default function CustomerDashboard({ profile }: CustomerDashboardProps) {
     }
   }
 
-  // Filter Kitchens logic
-  const filteredKitchens = MOCK_KITCHENS.filter(kitchen => {
-    // Search query filter
-    if (searchQuery.trim() !== '') {
-      const query = searchQuery.toLowerCase()
-      if (!kitchen.name.toLowerCase().includes(query) && !kitchen.tags.some(t => t.toLowerCase().includes(query))) {
-        return false
-      }
+  function handleCategoryClick(categoryName: string) {
+    if (selectedCategory === categoryName) {
+      setSelectedCategory(null)
+      setSearchQuery('')
+      return
     }
-<<<<<<< HEAD
+    setSelectedCategory(categoryName)
+    setSearchQuery(categoryName)
+    kitchensSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
-    // Chip filters
-    if (activeFilters.length === 0) return true
+  const FILTERS = [
+    { id: 'Near you', icon: MapPin },
+    { id: 'FSSAI Verified', icon: ShieldCheck },
+    { id: 'New', icon: Sparkles },
+    { id: 'Now serving', icon: Utensils },
+    { id: 'Budget friendly', icon: Banknote },
+  ]
 
-=======
-    
-    // Chip filters
-    if (activeFilters.length === 0) return true
-    
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-    return activeFilters.every(filter => {
-      if (filter === 'Pure Veg') return kitchen.tags.includes('Pure Veg')
-      if (filter === 'Offers') return !!kitchen.offer
-      if (filter === 'Rating 4.0+') return kitchen.rating >= 4.0
-      if (filter === 'Fast Delivery') {
-        const maxTime = parseInt(kitchen.time.split('-')[1] || kitchen.time)
-        return maxTime <= 30
-      }
-      return true
-    })
+  // Build display-ready kitchens from real cook accounts + their real menus —
+  // no fabricated ratings, delivery times, or distances anywhere here.
+  const kitchens = cooks.map((cook) => {
+    const dishes = dishesByCook.get(cook.uid) ?? []
+    const availableDishes = dishes.filter((d) => d.isAvailable)
+    const prices = availableDishes.map((d) => d.price)
+    const minPrice = prices.length ? Math.min(...prices) : null
+    const maxPrice = prices.length ? Math.max(...prices) : null
+    const avgPrice = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null
+
+    return {
+      cook,
+      displayName: cook.kitchenName?.trim() || cook.name,
+      location: cook.kitchenLocation?.trim() || null,
+      // Real, cook-uploaded photo when they've set one (same photo they
+      // upload from their own profile panel) — falls back to the neutral
+      // placeholder only until they add one, never a random stock photo.
+      coverImage: cook.photoUrl || null,
+      // Cook-entered, not fabricated — set from the "Kitchen profile" card
+      // in the cook's own dashboard (see Dashboard.tsx).
+      cuisines: (cook.cuisines ?? []).filter(Boolean),
+      budgetForTwo: cook.budgetForTwo ?? null,
+      // Cook-entered for now (see Dashboard.tsx note) — once real orders
+      // and reviews exist, swap this for an aggregate computed from them.
+      rating: cook.rating ?? null,
+      reviewCount: cook.reviewCount ?? null,
+      fssaiVerified: !!cook.fssaiVerified,
+      nearby: looksNearby(cook.kitchenLocation, profile.savedLocation),
+      isNew: isRecentlyJoined(cook.createdAt),
+      dishCount: availableDishes.length,
+      minPrice,
+      maxPrice,
+      avgPrice,
+    }
   })
 
-<<<<<<< HEAD
-  return (
-    <div className="w-full px-5 py-5 pb-28 sm:px-8 sm:py-7 md:px-12 lg:px-16 xl:px-20 2xl:px-28">
-      {/* ── Location Selector ── */}
-      <div className="mb-6">
-        <button className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-white border border-charcoal-900/15 font-body text-sm font-medium text-charcoal-900 shadow-sm hover:bg-cream-50 transition sm:text-base">
-          <MapPin className="h-4 w-4" />
-          <span>Bengaluru</span>
-          <ChevronRight className="h-3.5 w-3.5 ml-1" />
-        </button>
-      </div>
+  const filteredKitchens = kitchens.filter(
+    ({ displayName, location, fssaiVerified, nearby, isNew, dishCount, avgPrice }) => {
+      if (searchQuery.trim() !== '') {
+        const q = searchQuery.toLowerCase()
+        const matchesName = displayName.toLowerCase().includes(q)
+        const matchesLocation = !!location && location.toLowerCase().includes(q)
+        if (!matchesName && !matchesLocation) return false
+      }
 
-      {/* ── Greeting Card ── */}
-      <motion.div
-        initial={{ opacity: 0, y: -10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-        className="relative mb-10 overflow-hidden rounded-3xl bg-gradient-to-br from-chili-500 via-chili-600 to-chili-700 p-8 sm:p-10 shadow-lg"
-      >
-        {/* Decorative background elements */}
-        <div className="absolute -right-20 -top-20 h-40 w-40 rounded-full bg-white/10 blur-3xl" />
-        <div className="absolute -bottom-16 -left-16 h-32 w-32 rounded-full bg-gold-400/10 blur-2xl" />
-        
-        <div className="relative z-10">
-          <p className="font-body text-lg font-semibold text-white/80 sm:text-xl">
-            {getGreeting()}, <span className="font-bold text-white">{displayName}</span> 👋
-          </p>
-          <h1 className="mt-2 font-display text-4xl font-black tracking-tight text-white sm:text-5xl lg:text-6xl">
-            What are you craving today?
-          </h1>
-          <p className="mt-3 font-body text-base text-white/75 sm:text-lg">
-            Order from home kitchens near you
-          </p>
-        </div>
-      </motion.div>
+      if (activeFilters.length === 0) return true
 
-      {/* ── Search Bar (inside greeting card area now) ── */}
-      <div className="relative mb-12 max-w-2xl">
-        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-5 sm:pl-6">
-          <Search className="h-5 w-5 text-charcoal-900/40 sm:h-6 sm:w-6" />
-=======
-  // Duplicate categories to ensure there's enough content to scroll seamlessly
+      return activeFilters.every(filter => {
+        if (filter === 'FSSAI Verified') return fssaiVerified
+        if (filter === 'Near you') return nearby
+        if (filter === 'New') return isNew
+        if (filter === 'Now serving') return dishCount > 0
+        if (filter === 'Budget friendly') return avgPrice !== null && avgPrice <= BUDGET_FRIENDLY_THRESHOLD
+        return true
+      })
+    }
+  )
+
   const infiniteCategories = [...CATEGORIES, ...CATEGORIES, ...CATEGORIES, ...CATEGORIES]
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-6 pb-24">
-      {/* ── Search Bar ── */}
-      <div className="relative mb-10 mt-2 max-w-2xl">
-        <div className="absolute inset-y-0 left-0 flex items-center pl-4">
-          <Search className="h-5 w-5 text-charcoal-900/40" />
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-        </div>
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-<<<<<<< HEAD
-          placeholder="Search for 'Biryani', 'Rolls' or a kitchen..."
-          className="w-full rounded-2xl border border-charcoal-900/10 bg-white py-4 pl-12 pr-4 font-body text-base text-charcoal-900 shadow-sm transition-all placeholder:text-charcoal-900/30 focus:border-gold-400 focus:outline-none focus:ring-4 focus:ring-gold-400/15 sm:py-5 sm:pl-14 sm:text-lg"
-        />
-      </div>
+    <div className="w-full bg-cream-50 pb-0">
+      <div className="px-6 pt-6 sm:px-10 lg:px-16">
+        {/* ── Hero panel: headline + search ──
+            White by default, sitting flush and quiet — the gold glow border
+            only appears on hover instead of being on permanently. */}
+        <div className="group relative mb-10 overflow-hidden rounded-3xl border border-charcoal-900/8 bg-white px-6 py-10 shadow-sm transition-shadow duration-500 hover:border-transparent hover:shadow-[0_0_0_1.5px_rgba(234,179,8,0.5),0_0_40px_rgba(234,179,8,0.28)] sm:px-10 sm:py-14">
+          {/* Ambient glow orbs, hidden until hover so the panel reads as plain white at rest */}
+          <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-gradient-to-br from-gold-400/20 to-transparent opacity-0 blur-3xl transition-opacity duration-500 group-hover:opacity-100" />
+          <div className="pointer-events-none absolute -bottom-16 left-16 h-56 w-56 rounded-full bg-gradient-to-tr from-chili-500/15 to-transparent opacity-0 blur-3xl transition-opacity duration-500 group-hover:opacity-100" />
+          {/* Subtle overall wash tying the inside color to the border glow color */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-gold-400/0 via-transparent to-chili-500/0 opacity-0 transition-opacity duration-500 group-hover:from-gold-400/[0.06] group-hover:to-chili-500/[0.06] group-hover:opacity-100" />
 
+          <div className="relative">
+            <motion.h1
+              key={heroAnimKey}
+              variants={heroLetterContainer}
+              initial="hidden"
+              animate="show"
+              aria-label="Homemade meals from kitchens near you"
+              className="max-w-3xl font-display text-[44px] font-bold leading-[1.05] tracking-tight text-charcoal-900 sm:text-[60px] lg:text-[72px]"
+            >
+              <span aria-hidden="true">
+                <AnimatedLetters text="Homemade meals from " />
+              </span>
+              <span aria-hidden="true" className="bg-gradient-to-r from-chili-500 to-gold-500 bg-clip-text text-transparent">
+                <AnimatedLetters
+                  text="kitchens near you"
+                  className="bg-gradient-to-r from-chili-500 to-gold-500 bg-clip-text text-transparent"
+                />
+              </span>
+            </motion.h1>
 
-
-      {/* ── What's on your mind (Auto & Manual Slider) ── */}
-      <motion.div
-        initial={{ opacity: 1, height: 'auto' }}
-        animate={{ 
-          opacity: showCategories ? 1 : 0, 
-          height: showCategories ? 'auto' : 0,
-          marginBottom: showCategories ? 48 : 0
-        }}
-        transition={{ duration: 0.3, ease: 'easeInOut' }}
-        className="overflow-hidden"
-      >
-        <div className="mb-6 flex items-end justify-between">
-          <h2 className="font-display text-3xl font-black tracking-tight text-charcoal-900 sm:text-4xl">
-            What's on your mind?
-          </h2>
-          <div className="hidden items-center gap-2 md:flex">
-            <button
-              onClick={() => scrollCategories('left')}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-charcoal-900/5 text-charcoal-900/60 transition hover:bg-charcoal-900/10 hover:text-charcoal-900"
-            >
-              <ChevronLeft className="h-6 w-6" />
-            </button>
-            <button
-              onClick={() => scrollCategories('right')}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-charcoal-900/5 text-charcoal-900/60 transition hover:bg-charcoal-900/10 hover:text-charcoal-900"
-            >
-              <ChevronRight className="h-6 w-6" />
-=======
-          placeholder="Search for 'Biryani', 'Rolls' or a specific kitchen..."
-          className="w-full rounded-2xl border border-charcoal-900/10 bg-white py-4 pl-12 pr-4 font-body text-[15px] text-charcoal-900 shadow-sm transition-all focus:border-gold-400 focus:outline-none focus:ring-4 focus:ring-gold-400/10"
-        />
-      </div>
-
-      {/* ── What's on your mind (Auto & Manual Slider) ── */}
-      <div className="mb-12">
-        <div className="mb-6 flex items-end justify-between">
-          <h2 className="font-display text-2xl font-semibold tracking-tight text-charcoal-900">
-            What's on your mind?
-          </h2>
-          <div className="hidden items-center gap-2 md:flex">
-            <button 
-              onClick={() => scrollCategories('left')}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-charcoal-900/5 text-charcoal-900/60 transition hover:bg-charcoal-900/10 hover:text-charcoal-900"
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <button 
-              onClick={() => scrollCategories('right')}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-charcoal-900/5 text-charcoal-900/60 transition hover:bg-charcoal-900/10 hover:text-charcoal-900"
-            >
-              <ChevronRight className="h-5 w-5" />
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-            </button>
+            {/* ── Search bar ── */}
+            <div className="relative mt-8 max-w-2xl">
+              <div className="absolute inset-y-0 left-0 flex items-center pl-5">
+                <Search className="h-4.5 w-4.5 text-charcoal-900/40" />
+              </div>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
+                  setSelectedCategory(null)
+                }}
+                placeholder="Search for a kitchen, dish, or dish area..."
+                className="w-full rounded-full border border-charcoal-900/10 bg-cream-50 py-4 pl-12 pr-11 font-body text-[15px] text-charcoal-900 shadow-sm transition-all placeholder:text-charcoal-900/35 focus:border-chili-400 focus:outline-none focus:ring-4 focus:ring-chili-400/10"
+              />
+              {searchQuery ? (
+                <button
+                  onClick={() => {
+                    setSearchQuery('')
+                    setSelectedCategory(null)
+                  }}
+                  aria-label="Clear search"
+                  className="absolute inset-y-0 right-0 flex items-center pr-4 text-charcoal-900/30 hover:text-charcoal-900/60"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  aria-label="Search by voice"
+                  className="absolute inset-y-0 right-0 flex items-center pr-4 text-charcoal-900/30 transition hover:text-chili-500"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-<<<<<<< HEAD
-        <div
-          ref={scrollRef}
-          onMouseEnter={() => setIsHoveringSlider(true)}
-          onMouseLeave={() => setIsHoveringSlider(false)}
-          className="no-scrollbar -mx-5 flex items-center gap-5 overflow-x-auto px-5 pb-4 sm:-mx-8 sm:gap-7 sm:px-8 md:-mx-12 md:gap-8 md:px-12"
-        >
-          {CATEGORIES.map((cat) => (
+        {/* ── Offers ── */}
+        <div className="no-scrollbar mb-10 -mx-6 flex items-center gap-3 overflow-x-auto px-6 pb-1">
+          {OFFERS.map((offer) => (
             <div
-              key={cat.id}
-              className="group flex w-[100px] shrink-0 cursor-pointer flex-col items-center gap-3 sm:w-[120px] md:w-[135px]"
+              key={offer.id}
+              className={`flex min-w-[240px] shrink-0 items-center gap-3 rounded-2xl bg-gradient-to-br ${offer.from} ${offer.to} px-5 py-4 shadow-md`}
             >
-              <div className="relative h-[100px] w-[100px] overflow-hidden rounded-full border-2 border-charcoal-900/5 bg-cream-100 shadow-md transition-all duration-300 group-hover:scale-110 group-hover:shadow-lg group-hover:border-gold-400/50 sm:h-[120px] sm:w-[120px] md:h-[135px] md:w-[135px]">
-                <img
-                  src={cat.image}
-                  alt={cat.name}
-                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-125"
-                  loading="lazy"
-                />
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 backdrop-blur-sm">
+                <offer.icon className="h-4.5 w-4.5 text-white" />
               </div>
-              <span className="text-center font-display text-sm font-bold text-charcoal-900 group-hover:text-chili-500 transition-colors sm:text-base md:text-lg">
-=======
-        <div 
-          ref={scrollRef}
-          onMouseEnter={() => setIsHoveringSlider(true)}
-          onMouseLeave={() => setIsHoveringSlider(false)}
-          className="no-scrollbar -mx-6 flex items-center gap-6 overflow-x-auto px-6 pb-4"
-        >
-          {infiniteCategories.map((cat, i) => (
-            <div
-              key={`${cat.id}-${i}`}
-              className="group flex w-[110px] cursor-pointer flex-col items-center gap-3 shrink-0"
-            >
-              <div className="relative h-[110px] w-[110px] overflow-hidden rounded-full border border-charcoal-900/5 bg-cream-100 shadow-sm transition-transform duration-300 group-hover:scale-105 group-hover:shadow-md">
-                <img 
-                  src={cat.image} 
-                  alt={cat.name}
-                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
-                  loading="lazy"
-                />
+              <div>
+                <p className="font-display text-[14px] font-semibold text-white">{offer.title}</p>
+                <p className="font-body text-[12px] text-white/80">{offer.subtitle}</p>
               </div>
-              <span className="font-display text-[15px] font-medium text-charcoal-900/80 group-hover:text-charcoal-900">
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-                {cat.name}
-              </span>
             </div>
           ))}
         </div>
-<<<<<<< HEAD
-      </motion.div>
 
-      <div className="my-10 h-px w-full bg-charcoal-900/10 sm:my-12" />
-
-      {/* ── Filters & Title ── */}
-      <div className="mb-8">
-        <h2 className="mb-6 font-display text-3xl font-black tracking-tight text-charcoal-900 sm:text-4xl lg:text-5xl">
-          Home Kitchens near you
-        </h2>
-
-        <div className="no-scrollbar -mx-5 flex items-center gap-3 overflow-x-auto px-5 pb-2 sm:-mx-8 sm:px-8 md:-mx-12 md:px-12">
-          <button className="flex shrink-0 items-center gap-2 rounded-full border border-charcoal-900/15 bg-white px-5 py-3 font-body text-base font-semibold text-charcoal-900 shadow-sm hover:bg-cream-50 sm:text-lg">
-            <SlidersHorizontal className="h-5 w-5" />
-            Filter
-          </button>
-
-=======
-      </div>
-
-      <div className="my-10 h-px w-full bg-charcoal-900/10" />
-
-      {/* ── Filters & Title ── */}
-      <div className="mb-8">
-        <h2 className="mb-5 font-display text-2xl font-semibold tracking-tight text-charcoal-900">
-          Home Kitchens near you
-        </h2>
-        
-        <div className="no-scrollbar -mx-6 flex items-center gap-3 overflow-x-auto px-6 pb-2">
-          <button className="flex shrink-0 items-center gap-2 rounded-full border border-charcoal-900/15 bg-white px-4 py-2 font-body text-[13px] font-medium text-charcoal-900 shadow-sm hover:bg-cream-50">
-            <SlidersHorizontal className="h-4 w-4" />
-            Filter
-          </button>
-          
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-          {FILTERS.map(filter => {
-            const isActive = activeFilters.includes(filter)
-            return (
+        {/* ── What's on your mind ── */}
+        <div className="mb-12">
+          <div className="mb-6 flex items-end justify-between">
+            <div>
+              <h2 className="font-display text-[26px] sm:text-3xl font-semibold tracking-tight text-charcoal-900">
+                What's on your mind?
+              </h2>
+              {selectedCategory && (
+                <p className="mt-1 font-body text-[13px] text-charcoal-900/50">
+                  Showing kitchens matching <span className="font-semibold text-chili-500">{selectedCategory}</span> — tap again to clear
+                </p>
+              )}
+            </div>
+            <div className="hidden items-center gap-2 md:flex">
               <button
-                key={filter}
-                onClick={() => toggleFilter(filter)}
-<<<<<<< HEAD
-                className={`shrink-0 rounded-full border px-5 py-3 font-body text-base font-semibold transition-colors sm:text-lg ${
-                  isActive
-                    ? 'border-gold-500 bg-gold-50 text-gold-700'
-=======
-                className={`shrink-0 rounded-full border px-4 py-2 font-body text-[13px] font-medium transition-colors ${
-                  isActive 
-                    ? 'border-gold-500 bg-gold-50 text-gold-700' 
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-                    : 'border-charcoal-900/15 bg-white text-charcoal-900 shadow-sm hover:bg-cream-50'
-                }`}
+                onClick={() => scrollCategories('left')}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-charcoal-900/10 bg-white text-charcoal-900/60 shadow-sm transition hover:border-chili-300 hover:bg-chili-50 hover:text-chili-500"
               >
-                {filter}
+                <ChevronLeft className="h-5 w-5" />
               </button>
-            )
-          })}
+              <button
+                onClick={() => scrollCategories('right')}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-charcoal-900/10 bg-white text-charcoal-900/60 shadow-sm transition hover:border-chili-300 hover:bg-chili-50 hover:text-chili-500"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={scrollRef}
+            onMouseEnter={() => setIsHoveringSlider(true)}
+            onMouseLeave={() => setIsHoveringSlider(false)}
+            className="no-scrollbar -mx-6 flex items-center gap-6 overflow-x-auto px-6 pb-4"
+          >
+            {infiniteCategories.map((cat, i) => {
+              const isSelected = selectedCategory === cat.name
+              return (
+                <button
+                  key={`${cat.id}-${i}`}
+                  onClick={() => handleCategoryClick(cat.name)}
+                  className="group flex w-[104px] cursor-pointer flex-col items-center gap-3 shrink-0 focus:outline-none"
+                >
+                  <div
+                    className={`h-[100px] w-[100px] overflow-hidden rounded-full border-[3px] bg-cream-100 shadow-sm transition-all duration-300 group-hover:-translate-y-1 group-hover:shadow-lg ${
+                      isSelected
+                        ? 'border-chili-500 ring-2 ring-chili-500/30 ring-offset-2 ring-offset-cream-50'
+                        : 'border-white group-hover:border-chili-300'
+                    }`}
+                  >
+                    <img
+                      src={cat.image}
+                      alt={cat.name}
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                      loading="lazy"
+                    />
+                  </div>
+                  <span
+                    className={`font-display text-[14px] font-medium transition-colors ${
+                      isSelected ? 'text-chili-500' : 'text-charcoal-900/80 group-hover:text-chili-500'
+                    }`}
+                  >
+                    {cat.name}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
         </div>
+
+        <div className="mb-10 h-px w-full bg-charcoal-900/10" />
+
+        {/* ── Filters & Title ── */}
+        <div ref={kitchensSectionRef} className="mb-6 scroll-mt-6">
+          <h2 className="mb-5 font-display text-[26px] sm:text-3xl font-semibold tracking-tight text-charcoal-900">
+            Home Kitchens {profile.savedLocation ? 'near you' : ''}
+          </h2>
+
+          <div className="no-scrollbar -mx-6 flex items-center gap-2.5 overflow-x-auto px-6 pb-2">
+            {FILTERS.map(({ id: filter, icon: Icon }) => {
+              const isActive = activeFilters.includes(filter)
+              return (
+                <button
+                  key={filter}
+                  onClick={() => toggleFilter(filter)}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-full border px-4 py-2.5 font-display text-[13.5px] font-semibold tracking-tight transition-all duration-200 ${
+                    isActive
+                      ? 'border-chili-500 bg-chili-500 text-white shadow-md shadow-chili-500/25'
+                      : 'border-charcoal-900/12 bg-white text-charcoal-900/75 shadow-sm hover:-translate-y-0.5 hover:border-chili-300 hover:bg-chili-50 hover:text-chili-600 hover:shadow-md'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {filter}
+                </button>
+              )
+            })}
+
+            {activeFilters.length > 0 && (
+              <button
+                onClick={() => setActiveFilters([])}
+                className="shrink-0 rounded-full px-3 py-2.5 font-body text-[13px] font-medium text-charcoal-900/40 transition hover:bg-charcoal-900/5 hover:text-chili-500"
+              >
+                Clear all
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* ── Kitchen Feed ── */}
+        {kitchensLoading ? (
+          <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="animate-pulse">
+                <div className="mb-3 aspect-[4/3] w-full rounded-2xl bg-charcoal-900/8" />
+                <div className="h-4 w-2/3 rounded bg-charcoal-900/8" />
+                <div className="mt-2 h-3 w-1/2 rounded bg-charcoal-900/8" />
+              </div>
+            ))}
+          </div>
+        ) : kitchensError ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-charcoal-900/15 bg-cream-100/50 py-16 text-center">
+            <p className="font-display text-xl font-medium text-charcoal-900/50">{kitchensError}</p>
+          </div>
+        ) : filteredKitchens.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-charcoal-900/15 bg-cream-100/50 py-16 text-center">
+            <p className="font-display text-xl font-medium text-charcoal-900/50">
+              {kitchens.length === 0 ? 'No kitchens have joined yet.' : 'No kitchens found.'}
+            </p>
+            <p className="mt-2 font-body text-[14px] text-charcoal-900/40">
+              {kitchens.length === 0 ? 'Check back soon as home cooks sign up.' : 'Try adjusting your filters or search query.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Real, computed count — not a placeholder claim */}
+            <div className="mb-6 flex items-center gap-3 rounded-2xl bg-charcoal-900 px-5 py-3.5 shadow-md">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10">
+                <Utensils className="h-4 w-4 text-gold-400" />
+              </div>
+              <div>
+                <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-gold-400">
+                  {filteredKitchens.length} {filteredKitchens.length === 1 ? 'kitchen' : 'kitchens'} to explore
+                </p>
+                <p className="font-body text-[12.5px] text-white/65">
+                  Every kitchen below is a real, registered home cook — nothing here is placeholder data.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-x-6 gap-y-10 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {filteredKitchens.map(({ cook, displayName, location, coverImage, cuisines, budgetForTwo, rating, reviewCount, fssaiVerified, nearby, isNew, dishCount, minPrice, maxPrice }, i) => {
+                const priceLabel =
+                  minPrice === null
+                    ? null
+                    : minPrice === maxPrice
+                      ? `₹${minPrice} for one`
+                      : `₹${minPrice}–₹${maxPrice}`
+
+                return (
+                  <motion.div
+                    key={cook.uid}
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: i * 0.04, duration: 0.4, ease: 'easeOut' }}
+                    onClick={() => onOpenKitchen(cook)}
+                    className="group cursor-pointer overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-charcoal-900/5 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-charcoal-900/10"
+                  >
+                    <div className="relative aspect-[3/2] w-full overflow-hidden">
+                      <img
+                        src={coverImage || KITCHEN_PLACEHOLDER_IMAGE}
+                        alt={displayName}
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+
+                      {isNew && (
+                        <div className="absolute left-3 top-3 rounded-md bg-charcoal-900 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-white shadow-md">
+                          New
+                        </div>
+                      )}
+
+                      {fssaiVerified && (
+                        <div className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-green-600 px-2.5 py-1 shadow-md">
+                          <ShieldCheck className="h-3 w-3 text-white" />
+                          <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-white">FSSAI Verified</span>
+                        </div>
+                      )}
+
+                      {nearby && (
+                        <div className="absolute bottom-3 left-3 rounded-full bg-chili-500 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-white shadow-md">
+                          Near you
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-4">
+                      <div className="mb-1 flex items-start justify-between gap-2">
+                        <h3 className="truncate font-display text-lg font-bold tracking-tight text-charcoal-900 transition-colors group-hover:text-chili-500">
+                          {displayName}
+                        </h3>
+                        {rating !== null && (
+                          <span className="flex shrink-0 items-center gap-1 rounded-md bg-green-600/10 px-1.5 py-0.5 font-body text-[12.5px] font-bold text-green-700">
+                            <Star className="h-3 w-3 fill-green-700 text-green-700" />
+                            {rating.toFixed(1)}
+                          </span>
+                        )}
+                      </div>
+
+                      {cuisines.length > 0 && (
+                        <p className="mb-1.5 truncate font-body text-[13px] font-medium text-charcoal-900/60">
+                          {cuisines.slice(0, 3).join(', ')}
+                        </p>
+                      )}
+
+                      {reviewCount !== null && reviewCount > 0 && (
+                        <p className="mb-1.5 font-body text-[12px] text-charcoal-900/40">
+                          {reviewCount}+ reviews
+                        </p>
+                      )}
+
+                      {location ? (
+                        <div className="mb-2.5 flex items-center gap-1 font-body text-[13px] text-charcoal-900/55">
+                          <MapPin className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{location}</span>
+                        </div>
+                      ) : (
+                        <p className="mb-2.5 font-body text-[13px] text-charcoal-900/35">Location not added yet</p>
+                      )}
+
+                      {(dishCount > 0 || priceLabel || budgetForTwo !== null) && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-charcoal-900/8 pt-2.5 font-body text-[13px] text-charcoal-900/70">
+                          {dishCount > 0 && (
+                            <span className="flex items-center gap-1.5">
+                              <Utensils className="h-3.5 w-3.5 text-gold-600" />
+                              {dishCount} {dishCount === 1 ? 'dish' : 'dishes'}
+                            </span>
+                          )}
+                          {priceLabel && (
+                            <span className="flex items-center gap-1.5 font-semibold text-charcoal-900">
+                              <Banknote className="h-3.5 w-3.5 text-chili-500" />
+                              {priceLabel}
+                            </span>
+                          )}
+                          {budgetForTwo !== null && (
+                            <span className="flex items-center gap-1.5 font-semibold text-charcoal-900">
+                              ₹{budgetForTwo} for two
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )
+              })}
+            </div>
+          </>
+        )}
+
+        {filteredKitchens.length > 0 && (
+          <div className="mt-16 flex justify-center">
+            <button className="inline-flex items-center gap-2 rounded-xl border border-charcoal-900/10 bg-white px-6 py-3 font-body text-[14px] font-semibold text-charcoal-900 shadow-sm transition hover:bg-chili-50 hover:border-chili-300 hover:text-chili-600">
+              Load more kitchens
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {dishesLoading && !kitchensLoading && cooks.length > 0 && (
+          <p className="mt-4 text-center font-body text-[12px] text-charcoal-900/35">Loading menu details…</p>
+        )}
       </div>
 
-      {/* ── Kitchen Feed ── */}
-      {filteredKitchens.length === 0 ? (
-<<<<<<< HEAD
-        <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-charcoal-900/15 bg-cream-100/50 py-24 text-center">
-          <p className="font-display text-3xl font-bold text-charcoal-900/50 sm:text-4xl">No kitchens found.</p>
-          <p className="mt-3 font-body text-lg text-charcoal-900/40">Try adjusting your filters or search query.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-=======
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-charcoal-900/15 bg-cream-100/50 py-16 text-center">
-          <p className="font-display text-xl font-medium text-charcoal-900/50">No kitchens found.</p>
-          <p className="mt-2 font-body text-[14px] text-charcoal-900/40">Try adjusting your filters or search query.</p>
-        </div>
-      ) : (
-        <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-3">
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-          {filteredKitchens.map((kitchen, i) => (
-            <motion.div
-              key={kitchen.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05, duration: 0.4, ease: 'easeOut' }}
-<<<<<<< HEAD
-              className="group cursor-pointer overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-charcoal-900/5 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
-            >
-              <div className="relative aspect-[4/3] w-full overflow-hidden bg-cream-100">
-                <img
-                  src={kitchen.image}
-=======
-              className="group cursor-pointer"
-            >
-              <div className="relative mb-3 aspect-[4/3] w-full overflow-hidden rounded-2xl bg-cream-100">
-                <img 
-                  src={kitchen.image} 
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-                  alt={kitchen.name}
-                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-ink-950/70 via-transparent to-transparent opacity-60 transition-opacity group-hover:opacity-80" />
-<<<<<<< HEAD
-
-                <div className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-white/95 px-3 py-1.5 font-bold text-gold-700 shadow-sm">
-                  <Star className="h-4 w-4 fill-gold-500 text-gold-500" />
-                  <span className="font-body text-base sm:text-lg">{kitchen.rating}</span>
+      {/* ── Footer ── */}
+      <footer className="mt-20 border-t border-charcoal-900/8 bg-white">
+        <div className="px-6 py-14 sm:px-10 lg:px-16">
+          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="lg:col-span-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-chili-500 to-gold-500">
+                  <SteamMark className="h-4.5 w-4.5 text-white" />
                 </div>
-
-                {kitchen.offer && (
-                  <div className="absolute bottom-3 left-3 rounded-lg bg-chili-500 px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-widest text-white shadow-md">
-=======
-                
-                {kitchen.offer && (
-                  <div className="absolute bottom-3 left-3 rounded-lg bg-chili-500 px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-widest text-white shadow-md">
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-                    {kitchen.offer}
-                  </div>
-                )}
+                <span className="font-display text-lg font-semibold text-charcoal-900">KANA</span>
               </div>
-
-<<<<<<< HEAD
-              <div className="p-5 sm:p-6">
-                <h3 className="font-display text-lg font-bold tracking-tight text-charcoal-900 transition-colors group-hover:text-chili-500 sm:text-xl">
-                  {kitchen.name}
-                </h3>
-                <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 font-body text-sm text-charcoal-900/60 sm:text-base">
-                  <span className="flex items-center gap-1.5">
-                    <Clock className="h-4 w-4" />
-                    {kitchen.time}
-                  </span>
-                  <span>•</span>
-                  <span className="truncate">{kitchen.tags.join(', ')}</span>
-                </div>
-                <div className="mt-3.5 flex items-center gap-1.5 font-body text-sm text-charcoal-900/40 sm:text-base">
-                  <MapPin className="h-4 w-4" />
-                  {kitchen.location}
-=======
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-display text-lg font-semibold tracking-tight text-charcoal-900 group-hover:text-chili-500 transition-colors">
-                    {kitchen.name}
-                  </h3>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-body text-[13px] text-charcoal-900/60">
-                    <span className="flex items-center gap-1 rounded bg-gold-400/20 px-1.5 py-0.5 font-bold text-gold-700">
-                      <Star className="h-3 w-3 fill-gold-500 text-gold-500" />
-                      {kitchen.rating}
-                    </span>
-                    <span>•</span>
-                    <span className="flex items-center gap-1">
-                      <Clock className="h-3 w-3" />
-                      {kitchen.time}
-                    </span>
-                    <span>•</span>
-                    <span className="truncate">{kitchen.tags.join(', ')}</span>
+              <p className="mt-3 max-w-xs font-body text-[13px] leading-relaxed text-charcoal-900/55">
+                Home-cooked meals from real kitchens in your neighborhood — no cloud kitchens, no chains.
+              </p>
+              <div className="mt-5 flex items-center gap-3">
+                {[Instagram, Facebook, Twitter].map((Icon, idx) => (
+                  <div
+                    key={idx}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-charcoal-900/10 text-charcoal-900/40"
+                  >
+                    <Icon className="h-3.5 w-3.5" />
                   </div>
-                  <div className="mt-2 flex items-center gap-1 font-body text-[12px] text-charcoal-900/40">
-                    <MapPin className="h-3 w-3" />
-                    {kitchen.location}
-                  </div>
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-                </div>
+                ))}
               </div>
-            </motion.div>
-          ))}
-        </div>
-      )}
+            </div>
 
-      {filteredKitchens.length > 0 && (
-        <div className="mt-16 flex justify-center">
-<<<<<<< HEAD
-          <button className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-charcoal-900/5 px-8 py-4 font-body text-lg font-bold text-charcoal-900 transition hover:bg-charcoal-900/10 sm:w-auto sm:text-xl">
-            Load more kitchens
-            <ArrowRight className="h-5 w-5" />
-=======
-          <button className="inline-flex items-center gap-2 rounded-xl bg-charcoal-900/5 px-6 py-3 font-body text-[14px] font-semibold text-charcoal-900 transition hover:bg-charcoal-900/10">
-            Load more kitchens
-            <ArrowRight className="h-4 w-4" />
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
-          </button>
+            <div>
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-charcoal-900/40">Company</p>
+              <ul className="mt-4 space-y-2.5 font-body text-[13px] text-charcoal-900/55">
+                <li>About KANA</li>
+                <li>How it works</li>
+                <li>Trust & safety</li>
+              </ul>
+            </div>
+
+            <div>
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-charcoal-900/40">For home cooks</p>
+              <ul className="mt-4 space-y-2.5 font-body text-[13px] text-charcoal-900/55">
+                <li>Start selling on KANA</li>
+                <li>FSSAI verification</li>
+                <li>Cook resources</li>
+              </ul>
+            </div>
+
+            <div>
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-charcoal-900/40">Support</p>
+              <ul className="mt-4 space-y-2.5 font-body text-[13px] text-charcoal-900/55">
+                <li>Help center</li>
+                <li>Contact us</li>
+                <li>Terms & privacy</li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="mt-12 flex flex-col items-start justify-between gap-6 border-t border-charcoal-900/8 pt-8 sm:flex-row sm:items-center">
+            <p className="font-body text-[12px] text-charcoal-900/40">© 2026 KANA. All rights reserved.</p>
+            <div className="flex items-center gap-3">
+              <span className="rounded-lg border border-charcoal-900/10 px-3 py-2 font-body text-[12px] font-medium text-charcoal-900/40">
+                App Store · Coming soon
+              </span>
+              <span className="rounded-lg border border-charcoal-900/10 px-3 py-2 font-body text-[12px] font-medium text-charcoal-900/40">
+                Google Play · Coming soon
+              </span>
+            </div>
+          </div>
         </div>
-      )}
+      </footer>
     </div>
   )
-<<<<<<< HEAD
 }
-=======
-}
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44

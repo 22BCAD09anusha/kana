@@ -110,11 +110,13 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
         <div className="absolute inset-0 bg-gradient-to-t from-ink-950 via-ink-950/75 to-ink-950/25" />
         <div className="absolute inset-0 bg-gradient-to-r from-ink-950/40 via-transparent to-transparent" />
 
-        <div className="relative flex h-full flex-col justify-between p-12 text-cream-50">
+        <div className="relative flex h-full flex-col p-12 text-cream-50">
           <div className="flex items-center gap-2">
             <SteamMark className="h-8 w-8" glow />
             <span className="font-display text-2xl font-medium">KANA</span>
           </div>
+
+          <div className="flex-1" />
 
           <div className="max-w-sm">
             <h2 className="font-display text-4xl font-medium leading-[1.15] tracking-tight">
@@ -128,7 +130,7 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
             </p>
           </div>
 
-          <div className="glow-ring rounded-2xl">
+          <div className="glow-ring mt-8 rounded-2xl">
             <div className="rounded-2xl border border-cream-50/10 bg-ink-950/60 p-5 backdrop-blur-md">
               <p className="font-mono text-[10px] uppercase tracking-wider text-gold-400">
                 From a customer near you

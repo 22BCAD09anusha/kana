@@ -5,46 +5,50 @@ import {
   GoogleAuthProvider,
   signOut,
   onAuthStateChanged,
-<<<<<<< HEAD
-=======
   sendPasswordResetEmail,
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
   type User,
 } from 'firebase/auth'
 import {
   doc,
   setDoc,
   getDoc,
-<<<<<<< HEAD
   updateDoc,
-=======
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
   serverTimestamp,
+  collection,
+  query,
+  where,
+  getDocs,
 } from 'firebase/firestore'
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
-import { auth, db, storage } from './firebase'
+import { auth, db } from './firebase'
 import type { UserRole, UserProfile } from '../types'
 
 const googleProvider = new GoogleAuthProvider()
 
 // ── In-memory profile cache ───────────────────────────────────────────────────
-<<<<<<< HEAD
-// Prevents redundant Firestore reads within the same session.
-// After register/login we already have the data — cache it so onAuthChange
-// returns instantly without a second network round-trip.
-const profileCache = new Map<string, UserProfile>()
-
-=======
 const profileCache = new Map<string, UserProfile>()
 
 // ── FSSAI validation ──────────────────────────────────────────────────────────
 // This is NOT a real government verification (no free public API exists for
-// that). It's a "little bit of authentication": correct number format, a
-// real non-empty file of the right type, plus a manual admin-review flag
-// (`verificationStatus`) so an admin can eyeball it and mark it verified.
+// that). The number check is deliberately lightweight: a correctly formatted
+// 14-digit license number is enough to mark a cook as verified, simulated
+// with a short spinner-then-tick in the UI — no holder-name match, no expiry
+// date, no manual admin review. The certificate photo/PDF is a separate,
+// optional attachment stored in Firebase Storage; it doesn't gate the
+// verified badge, it's just proof a customer (or admin) can look at.
 const FSSAI_NUMBER_REGEX = /^\d{14}$/
 const MAX_FSSAI_FILE_SIZE = 5 * 1024 * 1024 // 5MB
-const ALLOWED_FSSAI_TYPES = ['application/pdf', 'image/jpeg', 'image/png']
+const ALLOWED_FSSAI_FILE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+
+// ── Cloudinary config ──────────────────────────────────────────────────────
+// Free tier, unsigned upload preset — no backend/signing needed, no card on
+// file. Swapped in place of Firebase Storage, which requires the paid Blaze
+// plan just to provision a bucket.
+const CLOUDINARY_CLOUD_NAME = 'zehigxx4'
+const CLOUDINARY_UPLOAD_PRESET = 'abcdefg'
+// PDFs must go through the /raw/upload endpoint; images (including the
+// compressed-to-jpeg output below) go through /image/upload.
+const CLOUDINARY_UPLOAD_URL = (resourceType: 'image' | 'raw') =>
+  `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`
 
 export function validateFssaiNumber(value: string): string | null {
   if (!FSSAI_NUMBER_REGEX.test(value.trim())) {
@@ -54,16 +58,91 @@ export function validateFssaiNumber(value: string): string | null {
 }
 
 export function validateFssaiFile(file: File): string | null {
-  if (!ALLOWED_FSSAI_TYPES.includes(file.type)) {
-    return 'Certificate must be a PDF, JPG, or PNG file.'
-  }
   if (file.size === 0) {
-    return 'That file looks empty. Please upload a valid certificate.'
+    return 'That file looks empty. Please choose a real file.'
   }
   if (file.size > MAX_FSSAI_FILE_SIZE) {
-    return 'Certificate file must be under 5MB.'
+    return 'File must be under 5MB.'
+  }
+  if (!ALLOWED_FSSAI_FILE_TYPES.includes(file.type)) {
+    return 'Please upload a JPG, PNG, WEBP, or PDF file.'
   }
   return null
+}
+
+// ── Profile photo / phone number (any role) ───────────────────────────────
+const MAX_PROFILE_PHOTO_SIZE = 5 * 1024 * 1024 // 5MB
+const ALLOWED_PROFILE_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+// Indian mobile numbers: 10 digits, optionally with a +91/91/0 prefix.
+const PHONE_REGEX = /^(?:\+?91|0)?[6-9]\d{9}$/
+
+export function validateProfilePhoto(file: File): string | null {
+  if (file.size === 0) return 'That file looks empty. Please choose a real file.'
+  if (file.size > MAX_PROFILE_PHOTO_SIZE) return 'Image must be under 5MB.'
+  if (!ALLOWED_PROFILE_PHOTO_TYPES.includes(file.type)) return 'Please upload a JPG, PNG, or WEBP image.'
+  return null
+}
+
+export function validatePhoneNumber(phone: string): string | null {
+  const trimmed = phone.trim()
+  if (trimmed.length === 0) return 'Please enter a phone number.'
+  if (!PHONE_REGEX.test(trimmed.replace(/[\s-]/g, ''))) {
+    return 'Enter a valid 10-digit Indian mobile number.'
+  }
+  return null
+}
+
+// Phone camera photos are routinely 3-5MB, which is the real reason uploads
+// feel slow — it's not the code path, it's the bytes going over the network.
+// Downscale + re-encode images client-side before uploading; PDFs pass
+// through untouched (compressing them well needs a heavier library).
+async function compressImageIfNeeded(file: File): Promise<File> {
+  if (!file.type.startsWith('image/')) return file
+  try {
+    const bitmap = await createImageBitmap(file)
+    const maxDim = 1600
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height))
+    const targetWidth = Math.round(bitmap.width * scale)
+    const targetHeight = Math.round(bitmap.height * scale)
+
+    const canvas = document.createElement('canvas')
+    canvas.width = targetWidth
+    canvas.height = targetHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return file
+    ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight)
+
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8))
+    if (!blob || blob.size >= file.size) return file // only use it if it's actually smaller
+
+    return new File([blob], file.name.replace(/\.\w+$/, '.jpg'), { type: 'image/jpeg' })
+  } catch {
+    return file // compression is a nice-to-have, never block the upload on it
+  }
+}
+
+async function uploadFssaiFile(uid: string, file: File): Promise<string> {
+  const uploadable = await compressImageIfNeeded(file)
+  const resourceType: 'image' | 'raw' = uploadable.type.startsWith('image/') ? 'image' : 'raw'
+
+  const formData = new FormData()
+  formData.append('file', uploadable)
+  formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET)
+  // Namespaces certificates by user, mirroring the old Storage path layout.
+  formData.append('folder', `fssai-certificates/${uid}`)
+
+  const response = await fetch(CLOUDINARY_UPLOAD_URL(resourceType), {
+    method: 'POST',
+    body: formData,
+  })
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(`Cloudinary upload failed (${response.status}): ${body}`)
+  }
+
+  const data = await response.json()
+  return data.secure_url as string
 }
 
 function fssaiError(code: string, message: string): never {
@@ -72,124 +151,333 @@ function fssaiError(code: string, message: string): never {
   throw err
 }
 
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
 // ── Register ──────────────────────────────────────────────────────────────────
+// FSSAI is OPTIONAL for cooks — both the number and the certificate file.
+// They can register without either and add them later from the dashboard.
+// A valid 14-digit number is what marks the account "verified" (simulated);
+// the file, if provided, is uploaded to Storage purely as an attachment.
 export async function registerUser(
   name: string,
   email: string,
   password: string,
   role: UserRole,
-  fssaiFile: File | null,
-<<<<<<< HEAD
-): Promise<UserProfile> {
-  // 1. Create Firebase Auth user (only blocking call)
-  const { user } = await createUserWithEmailAndPassword(auth, email, password)
-
-  // 2. Build profile object locally — no extra network call needed
-=======
   fssaiNumber?: string,
+  fssaiFile?: File | null,
+  kitchenName?: string,
+  kitchenLocation?: string,
 ): Promise<UserProfile> {
-  // Validate FSSAI inputs BEFORE creating the auth account, so a bad
-  // upload doesn't leave behind a half-registered user.
-  if (role === 'cook') {
-    if (!fssaiFile) {
-      fssaiError('fssai/file-required', 'Please upload your FSSAI certificate.')
-    }
-    if (!fssaiNumber || !fssaiNumber.trim()) {
-      fssaiError('fssai/number-required', 'Please enter your 14-digit FSSAI number.')
-    }
+  const hasFssaiNumber = role === 'cook' && !!fssaiNumber && fssaiNumber.trim().length > 0
+  if (hasFssaiNumber) {
     const numberError = validateFssaiNumber(fssaiNumber!)
     if (numberError) fssaiError('fssai/number-invalid', numberError)
-    const fileError = validateFssaiFile(fssaiFile!)
+  }
+  if (fssaiFile) {
+    const fileError = validateFssaiFile(fssaiFile)
     if (fileError) fssaiError('fssai/file-invalid', fileError)
   }
 
   // 1. Create Firebase Auth user
   const { user } = await createUserWithEmailAndPassword(auth, email, password)
 
-  // 2. Upload the FSSAI certificate BEFORE logout happens (Register.tsx logs
-  //    the user out right after this returns — uploading first means we're
-  //    still authenticated while Storage rules check who's writing).
-  let fssaiUrl: string | null = null
-  if (role === 'cook' && fssaiFile) {
-    fssaiUrl = await uploadFssaiCertificate(user.uid, fssaiFile)
-  }
-
-  // 3. Build + save profile
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
+  // 2. Build the profile, and save it + upload the certificate file (if any)
+  // CONCURRENTLY rather than one after another. Total wait is whichever of
+  // the two takes longer, not the sum — and unlike a fire-and-forget
+  // background upload, this reliably finishes before the caller can log the
+  // user out, so the certificate doesn't silently vanish.
   const profile: UserProfile = {
     uid: user.uid,
     name,
     email,
     role,
-<<<<<<< HEAD
+    photoUrl: null,
+    phone: null,
+    kitchenName: role === 'cook' ? (kitchenName?.trim() || null) : null,
+    kitchenLocation: role === 'cook' ? (kitchenLocation?.trim() || null) : null,
+    kitchenLat: null,
+    kitchenLng: null,
+    cuisines: [],
+    budgetForTwo: null,
+    rating: null,
+    reviewCount: null,
+    savedLocation: null,
+    savedLat: null,
+    savedLng: null,
+    deliveryLocation: null,
+    deliveryLat: null,
+    deliveryLng: null,
     fssaiUrl: null,
-    fssaiVerified: false,
+    fssaiNumber: hasFssaiNumber ? fssaiNumber!.trim() : null,
+    fssaiHolderName: null,
+    fssaiExpiryDate: null,
+    // If a valid 14-digit number was provided, treat it as verified (simulated)
+    fssaiVerified: hasFssaiNumber,
+    verificationStatus: hasFssaiNumber ? 'verified' : null,
     createdAt: null,
   }
 
-  // 3. Write to Firestore — fire and forget (don't await)
-  setDoc(doc(db, 'users', user.uid), {
-    ...profile,
-    createdAt: serverTimestamp(),
-  }).catch(console.error)
-
-  // 4. Upload FSSAI in the background — don't block login
-  if (role === 'cook' && fssaiFile) {
-    uploadFssaiBackground(user.uid, fssaiFile)
-  }
-
-  // 5. Cache immediately so onAuthChange doesn't make another Firestore fetch
-=======
-    fssaiUrl,
-    fssaiNumber: role === 'cook' ? fssaiNumber!.trim() : null,
-    fssaiVerified: false,
-    verificationStatus: role === 'cook' ? 'pending' : null,
-    createdAt: null,
-  }
-
-  await setDoc(doc(db, 'users', user.uid), {
+  const savePromise = setDoc(doc(db, 'users', user.uid), {
     ...profile,
     createdAt: serverTimestamp(),
   })
 
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
+  if (fssaiFile) {
+    const uploadPromise = uploadFssaiFile(user.uid, fssaiFile)
+    const [, fssaiUrl] = await Promise.all([
+      savePromise,
+      // Upload failure shouldn't fail registration — the cook can re-attach
+      // the photo from the dashboard, so swallow the error here.
+      uploadPromise.catch(() => null),
+    ])
+    if (fssaiUrl) {
+      await updateDoc(doc(db, 'users', user.uid), { fssaiUrl })
+      profile.fssaiUrl = fssaiUrl
+    }
+  } else {
+    await savePromise
+  }
+
   profileCache.set(user.uid, profile)
   return profile
 }
 
-<<<<<<< HEAD
-// Runs entirely in the background after the user is already on the dashboard
-async function uploadFssaiBackground(uid: string, file: File) {
-  try {
-    const fileRef = ref(storage, `fssai/${uid}/${Date.now()}_${file.name}`)
-    const snap = await uploadBytes(fileRef, file)
-    const fssaiUrl = await getDownloadURL(snap.ref)
-    // Update Firestore record with the URL
-    await updateDoc(doc(db, 'users', uid), { fssaiUrl })
-    // Keep cache consistent
-    const cached = profileCache.get(uid)
-    if (cached) profileCache.set(uid, { ...cached, fssaiUrl })
-  } catch (e) {
-    console.error('FSSAI upload failed:', e)
+// ── Add / re-verify FSSAI number from the dashboard ───────────────────────────
+// Same simplified check used at registration: a correctly-formatted 14-digit
+// number is enough — no certificate file, no holder-name matching, no expiry
+// date. The UI shows a loading spinner then a tick, and this is what actually
+// persists that "verified" state once the simulated check finishes.
+export async function verifyFssaiNumber(
+  uid: string,
+  fssaiNumber: string,
+): Promise<UserProfile> {
+  const numberError = validateFssaiNumber(fssaiNumber)
+  if (numberError) fssaiError('fssai/number-invalid', numberError)
+
+  const updates = {
+    fssaiNumber: fssaiNumber.trim(),
+    fssaiVerified: true,
+    verificationStatus: 'verified' as const,
   }
-=======
-async function uploadFssaiCertificate(uid: string, file: File): Promise<string> {
-  const fileRef = ref(storage, `fssai/${uid}/${Date.now()}_${file.name}`)
-  const snap = await uploadBytes(fileRef, file)
-  return getDownloadURL(snap.ref)
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+// ── Add / replace FSSAI certificate file from the dashboard ───────────────────
+// Independent of number verification — a cook can attach or swap the
+// certificate photo/PDF at any time. Doesn't change fssaiVerified.
+export async function uploadFssaiCertificate(uid: string, file: File): Promise<UserProfile> {
+  const fileError = validateFssaiFile(file)
+  if (fileError) fssaiError('fssai/file-invalid', fileError)
+
+  const fssaiUrl = await uploadFssaiFile(uid, file)
+  const updates = { fssaiUrl }
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+// ── Fetch all cooks (for the customer-facing kitchen listing) ─────────────────
+// Real cook accounts only — customers browsing kitchens need to see actual
+// registered cooks and their real fssaiVerified status, not mock data.
+export async function fetchCooks(): Promise<UserProfile[]> {
+  const q = query(collection(db, 'users'), where('role', '==', 'cook'))
+  const snap = await getDocs(q)
+  return snap.docs.map((d) => d.data() as UserProfile)
+}
+
+// ── Save / edit customer's location ───────────────────────────────────────────
+// Called both right after the browser's geolocation grant (reverse-geocoded
+// to a readable string by the caller) and later from a profile "edit
+// location" action — same function either way. coords is only passed when
+// the location came from geolocation; a manually-typed address has no
+// coordinates to geocode, so savedLat/savedLng are left untouched in that
+// case (updateDoc only touches the fields you give it, so an existing
+// GPS-captured coordinate pair survives a later manual text edit).
+export async function updateCustomerLocation(
+  uid: string,
+  location: string,
+  coords?: { lat: number; lng: number },
+): Promise<UserProfile> {
+  const trimmed = location.trim()
+  const updates: Record<string, unknown> = { savedLocation: trimmed || null }
+  if (coords) {
+    updates.savedLat = coords.lat
+    updates.savedLng = coords.lng
+  }
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+// ── Save / edit cook's kitchen location ───────────────────────────────────────
+// Cook-side counterpart to updateCustomerLocation above — same
+// geolocation-only coordinate rule applies. This is what makes real
+// distance-based delivery/self-pickup routing possible; without it, an
+// order's distanceKm just stays null and it falls back to the normal
+// delivery flow (see ensureOrderFulfillmentMode in orderService.ts).
+export async function updateKitchenLocation(
+  uid: string,
+  location: string,
+  coords?: { lat: number; lng: number },
+): Promise<UserProfile> {
+  const trimmed = location.trim()
+  const updates: Record<string, unknown> = { kitchenLocation: trimmed || null }
+  if (coords) {
+    updates.kitchenLat = coords.lat
+    updates.kitchenLng = coords.lng
+  }
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+// ── Fetch all delivery partners (for nearby-offer matching) ───────────────────
+// Mirrors fetchCooks above. No "available/online" flag exists yet — every
+// registered delivery partner with a saved location is a candidate; distance
+// filtering happens in notifyNearbyDeliveryPartners (orderService.ts).
+export async function fetchDeliveryPartners(): Promise<UserProfile[]> {
+  const q = query(collection(db, 'users'), where('role', '==', 'delivery'))
+  const snap = await getDocs(q)
+  return snap.docs.map((d) => d.data() as UserProfile)
+}
+
+// ── Save / edit delivery partner's own location ────────────────────────────────
+// Same geolocation-only coordinate rule as updateCustomerLocation/
+// updateKitchenLocation above. This is what lets a new delivery order only
+// notify partners actually near the kitchen — without it, a partner never
+// shows up as "nearby" and gets no delivery offers.
+export async function updateDeliveryLocation(
+  uid: string,
+  location: string,
+  coords?: { lat: number; lng: number },
+): Promise<UserProfile> {
+  const trimmed = location.trim()
+  const updates: Record<string, unknown> = { deliveryLocation: trimmed || null }
+  if (coords) {
+    updates.deliveryLat = coords.lat
+    updates.deliveryLng = coords.lng
+  }
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+// ── Save / edit cook's kitchen profile (cuisines, budget for two, rating) ─────
+// Called from the cook's own dashboard. Rating/reviewCount are cook-entered
+// for now — see the note on UserProfile in types.ts — so this does no more
+// validation than "is it a sane number"; it does not attempt to verify a
+// cook isn't just typing in a flattering number.
+export async function updateKitchenProfile(
+  uid: string,
+  data: {
+    cuisines: string[]
+    budgetForTwo: number | null
+    rating: number | null
+    reviewCount: number | null
+  },
+): Promise<UserProfile> {
+  if (data.budgetForTwo !== null && (Number.isNaN(data.budgetForTwo) || data.budgetForTwo <= 0)) {
+    throw new Error('Enter a valid budget for two.')
+  }
+  if (data.rating !== null && (Number.isNaN(data.rating) || data.rating < 0 || data.rating > 5)) {
+    throw new Error('Rating should be between 0 and 5.')
+  }
+  if (data.reviewCount !== null && (Number.isNaN(data.reviewCount) || data.reviewCount < 0)) {
+    throw new Error('Enter a valid review count.')
+  }
+
+  const updates = {
+    cuisines: data.cuisines,
+    budgetForTwo: data.budgetForTwo,
+    rating: data.rating,
+    reviewCount: data.reviewCount,
+  }
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+// ── Update profile photo (any role) ───────────────────────────────────────
+// Reuses the same compress-then-Cloudinary-upload approach as FSSAI/dish
+// images — downscale client-side, upload unsigned, store the secure URL.
+export async function updateProfilePhoto(uid: string, file: File): Promise<UserProfile> {
+  const fileError = validateProfilePhoto(file)
+  if (fileError) throw new Error(fileError)
+
+  const uploadable = await compressImageIfNeeded(file)
+  const formData = new FormData()
+  formData.append('file', uploadable)
+  formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET)
+  formData.append('folder', `profile-photos/${uid}`)
+
+  const response = await fetch(CLOUDINARY_UPLOAD_URL('image'), { method: 'POST', body: formData })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(`Photo upload failed (${response.status}): ${body}`)
+  }
+  const data = await response.json()
+  const photoUrl = data.secure_url as string
+
+  await updateDoc(doc(db, 'users', uid), { photoUrl })
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, photoUrl } : ({ uid, photoUrl } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+// ── Update basic profile details: name + phone (any role) ────────────────
+export async function updateProfileDetails(
+  uid: string,
+  data: { name?: string; phone?: string | null },
+): Promise<UserProfile> {
+  const updates: Record<string, unknown> = {}
+
+  if (data.name !== undefined) {
+    const trimmed = data.name.trim()
+    if (trimmed.length === 0) throw new Error('Name cannot be empty.')
+    updates.name = trimmed
+  }
+
+  if (data.phone !== undefined) {
+    if (data.phone === null || data.phone.trim() === '') {
+      updates.phone = null
+    } else {
+      const phoneError = validatePhoneNumber(data.phone)
+      if (phoneError) throw new Error(phoneError)
+      updates.phone = data.phone.trim()
+    }
+  }
+
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
 }
 
 // ── Login ─────────────────────────────────────────────────────────────────────
 export async function loginUser(email: string, password: string): Promise<UserProfile | null> {
   const { user } = await signInWithEmailAndPassword(auth, email, password)
-<<<<<<< HEAD
-  // Fetch + cache so onAuthChange is instant
-  return fetchUserProfile(user.uid)
-}
-
-=======
   return fetchUserProfile(user.uid)
 }
 
@@ -198,36 +486,42 @@ export async function resetPassword(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email)
 }
 
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
 // ── Google Sign-In ────────────────────────────────────────────────────────────
 export async function loginWithGoogle(): Promise<UserProfile | null> {
   const { user } = await signInWithPopup(auth, googleProvider)
 
-<<<<<<< HEAD
-  // Return from cache if already signed in this session
-=======
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
   if (profileCache.has(user.uid)) return profileCache.get(user.uid)!
 
   const snap = await getDoc(doc(db, 'users', user.uid))
   if (!snap.exists()) {
-<<<<<<< HEAD
-    // First-time Google sign-in — build profile locally
-=======
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
     const profile: UserProfile = {
       uid: user.uid,
       name: user.displayName ?? 'KANA User',
       email: user.email ?? '',
       role: 'customer',
+      // Google actually provides this — use it instead of leaving it blank.
+      photoUrl: user.photoURL ?? null,
+      phone: user.phoneNumber ?? null,
+      kitchenName: null,
+      kitchenLocation: null,
+      kitchenLat: null,
+      kitchenLng: null,
+      cuisines: [],
+      budgetForTwo: null,
+      rating: null,
+      reviewCount: null,
+      savedLocation: null,
+      savedLat: null,
+      savedLng: null,
+      deliveryLocation: null,
+      deliveryLat: null,
+      deliveryLng: null,
       fssaiUrl: null,
-<<<<<<< HEAD
-      fssaiVerified: false,
-=======
       fssaiNumber: null,
+      fssaiHolderName: null,
+      fssaiExpiryDate: null,
       fssaiVerified: false,
       verificationStatus: null,
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
       createdAt: null,
     }
     setDoc(doc(db, 'users', user.uid), {
@@ -251,15 +545,8 @@ export function logoutUser(): Promise<void> {
 
 // ── Fetch profile (cache-first) ───────────────────────────────────────────────
 export async function fetchUserProfile(uid: string): Promise<UserProfile | null> {
-<<<<<<< HEAD
-  // Return immediately if already cached (register / login path)
   if (profileCache.has(uid)) return profileCache.get(uid)!
 
-  // Session restore path (page refresh): one Firestore read, then cached
-=======
-  if (profileCache.has(uid)) return profileCache.get(uid)!
-
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
   const snap = await getDoc(doc(db, 'users', uid))
   if (!snap.exists()) return null
   const profile = snap.data() as UserProfile
@@ -291,11 +578,8 @@ export function firebaseErrorMessage(code: string): string {
       return 'Google sign-in was cancelled.'
     case 'auth/network-request-failed':
       return 'Network error. Check your connection.'
-<<<<<<< HEAD
-=======
     case 'auth/missing-email':
       return 'Please enter your email address.'
->>>>>>> e458959580edc01998c8a81e1d04064f69f29c44
     default:
       return 'Something went wrong. Please try again.'
   }
