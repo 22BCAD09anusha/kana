@@ -16,17 +16,25 @@ import type { UserProfile } from '../types'
 // of only working when someone taps "Use current location". Returns null
 // (never throws) if the address can't be resolved — callers just fall
 // back to leaving lat/lng unset, same as before this existed.
-export async function geocodeAddress(query: string): Promise<{ lat: number; lng: number } | null> {
-  const trimmed = query.trim()
-  if (!trimmed) return null
+const geocodeCache = new Map<string, { lat: number; lng: number }>()
+let lastGeocodeAt = 0
+
+// minRank rejects coarse matches. Nominatim's place_rank is ~16 for a whole
+// city, ~20 for a suburb/neighbourhood, 26+ for a road or building. A wrong
+// pin is worse than no pin: it silently feeds wrong distances into
+// self-pickup-vs-delivery, partner matching and ETAs.
+const MIN_PLACE_RANK = 18
+
+async function nominatimSearch(q: string): Promise<{ lat: number; lng: number } | null> {
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(trimmed)}`,
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`,
       { headers: { Accept: 'application/json' } },
     )
     if (!res.ok) return null
     const data = await res.json()
     if (!Array.isArray(data) || data.length === 0) return null
+    if ((data[0].place_rank ?? 99) < MIN_PLACE_RANK) return null
     const lat = parseFloat(data[0].lat)
     const lng = parseFloat(data[0].lon)
     if (Number.isNaN(lat) || Number.isNaN(lng)) return null
@@ -34,6 +42,45 @@ export async function geocodeAddress(query: string): Promise<{ lat: number; lng:
   } catch {
     return null
   }
+}
+
+// A full typed address ("12/3, 4th Cross, Landmark, Nellore 524001") is
+// often too specific for the free Nominatim service and returns nothing.
+// So this tries the full text first, then progressively simpler versions
+// (without the house no., just the last 3 / 2 parts, just the pincode)
+// until one resolves. Waits ~1.1 s between tries to respect Nominatim's
+// 1-request-per-second rule, and remembers successes so the same address
+// is never looked up twice. Returns null (never throws) if nothing works.
+export async function geocodeAddress(query: string): Promise<{ lat: number; lng: number } | null> {
+  const trimmed = query.trim()
+  if (!trimmed) return null
+  const cached = geocodeCache.get(trimmed)
+  if (cached) return cached
+
+  const parts = trimmed.split(',').map((s) => s.trim()).filter(Boolean)
+  const attempts = Array.from(
+    new Set(
+      [
+        trimmed,
+        parts.slice(1).join(', '),
+        parts.slice(-3).join(', '),
+        // No "last 2 parts" / "pincode only" attempts any more: those resolve
+        // to a city or postcode centroid, which can be several km off.
+      ].filter(Boolean),
+    ),
+  )
+
+  for (const q of attempts) {
+    const wait = 1100 - (Date.now() - lastGeocodeAt)
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+    lastGeocodeAt = Date.now()
+    const hit = await nominatimSearch(q)
+    if (hit) {
+      geocodeCache.set(trimmed, hit)
+      return hit
+    }
+  }
+  return null
 }
 
 export async function reverseGeocode(lat: number, lng: number): Promise<string> {

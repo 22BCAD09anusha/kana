@@ -6,12 +6,14 @@ import {
   signOut,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  deleteUser,
   type User,
 } from 'firebase/auth'
 import {
   doc,
   setDoc,
   getDoc,
+  onSnapshot,
   updateDoc,
   serverTimestamp,
   collection,
@@ -26,6 +28,15 @@ const googleProvider = new GoogleAuthProvider()
 
 // ── In-memory profile cache ───────────────────────────────────────────────────
 const profileCache = new Map<string, UserProfile>()
+
+function normalizeFssaiReview(profile: UserProfile): UserProfile {
+  // Earlier versions treated a 14-digit format match as verification. Do not
+  // keep showing that legacy client-side check as an admin approval.
+  if (profile.fssaiVerified && !profile.fssaiReviewedBy) {
+    return { ...profile, fssaiVerified: false, verificationStatus: 'pending' }
+  }
+  return profile
+}
 
 // ── FSSAI validation ──────────────────────────────────────────────────────────
 // This is NOT a real government verification (no free public API exists for
@@ -152,10 +163,8 @@ function fssaiError(code: string, message: string): never {
 }
 
 // ── Register ──────────────────────────────────────────────────────────────────
-// FSSAI is OPTIONAL for cooks — both the number and the certificate file.
-// They can register without either and add them later from the dashboard.
-// A valid 14-digit number is what marks the account "verified" (simulated);
-// the file, if provided, is uploaded to Storage purely as an attachment.
+// Cooks must submit their license number and certificate. The backend disables
+// their Auth account until an administrator approves those documents.
 export async function registerUser(
   name: string,
   email: string,
@@ -167,6 +176,12 @@ export async function registerUser(
   kitchenLocation?: string,
 ): Promise<UserProfile> {
   const hasFssaiNumber = role === 'cook' && !!fssaiNumber && fssaiNumber.trim().length > 0
+  if (role === 'cook' && !hasFssaiNumber) {
+    fssaiError('fssai/number-required', 'Cooks must submit their FSSAI license number.')
+  }
+  if (role === 'cook' && !fssaiFile) {
+    fssaiError('fssai/file-required', 'Cooks must upload their FSSAI certificate before applying.')
+  }
   if (hasFssaiNumber) {
     const numberError = validateFssaiNumber(fssaiNumber!)
     if (numberError) fssaiError('fssai/number-invalid', numberError)
@@ -179,11 +194,9 @@ export async function registerUser(
   // 1. Create Firebase Auth user
   const { user } = await createUserWithEmailAndPassword(auth, email, password)
 
-  // 2. Build the profile, and save it + upload the certificate file (if any)
-  // CONCURRENTLY rather than one after another. Total wait is whichever of
-  // the two takes longer, not the sum — and unlike a fire-and-forget
-  // background upload, this reliably finishes before the caller can log the
-  // user out, so the certificate doesn't silently vanish.
+  let profileSaved = false
+  try {
+  const fssaiUrl = fssaiFile ? await uploadFssaiFile(user.uid, fssaiFile) : null
   const profile: UserProfile = {
     uid: user.uid,
     name,
@@ -205,46 +218,53 @@ export async function registerUser(
     deliveryLocation: null,
     deliveryLat: null,
     deliveryLng: null,
-    fssaiUrl: null,
+    fssaiUrl,
     fssaiNumber: hasFssaiNumber ? fssaiNumber!.trim() : null,
     fssaiHolderName: null,
     fssaiExpiryDate: null,
-    // If a valid 14-digit number was provided, treat it as verified (simulated)
-    fssaiVerified: hasFssaiNumber,
-    verificationStatus: hasFssaiNumber ? 'verified' : null,
+    fssaiVerified: false,
+    verificationStatus: role === 'cook' ? 'pending' : null,
+    fssaiReviewedBy: null,
+    fssaiReviewedAt: null,
+    fssaiReviewNote: null,
     createdAt: null,
   }
 
-  const savePromise = setDoc(doc(db, 'users', user.uid), {
+  await setDoc(doc(db, 'users', user.uid), {
     ...profile,
     createdAt: serverTimestamp(),
   })
+  profileSaved = true
 
-  if (fssaiFile) {
-    const uploadPromise = uploadFssaiFile(user.uid, fssaiFile)
-    const [, fssaiUrl] = await Promise.all([
-      savePromise,
-      // Upload failure shouldn't fail registration — the cook can re-attach
-      // the photo from the dashboard, so swallow the error here.
-      uploadPromise.catch(() => null),
-    ])
-    if (fssaiUrl) {
-      await updateDoc(doc(db, 'users', user.uid), { fssaiUrl })
-      profile.fssaiUrl = fssaiUrl
+  if (role === 'cook') {
+    const token = await user.getIdToken()
+    const response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? ''}/api/cooks/submit-for-review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    const result = await response.json().catch(() => ({})) as { message?: string }
+    if (!response.ok) {
+      throw new Error(result.message ?? 'Your application could not be submitted. Please contact KANA support.')
     }
-  } else {
-    await savePromise
   }
 
   profileCache.set(user.uid, profile)
   return profile
+  } catch (error) {
+    profileCache.delete(user.uid)
+    await signOut(auth)
+    if (!profileSaved) {
+      try {
+        await deleteUser(user)
+      } catch (cleanupError) {
+        console.error('Could not clean up incomplete registration:', cleanupError)
+      }
+    }
+    throw error
+  }
 }
 
-// ── Add / re-verify FSSAI number from the dashboard ───────────────────────────
-// Same simplified check used at registration: a correctly-formatted 14-digit
-// number is enough — no certificate file, no holder-name matching, no expiry
-// date. The UI shows a loading spinner then a tick, and this is what actually
-// persists that "verified" state once the simulated check finishes.
+// ── Submit FSSAI number for admin review ──────────────────────────────────────
 export async function verifyFssaiNumber(
   uid: string,
   fssaiNumber: string,
@@ -254,8 +274,11 @@ export async function verifyFssaiNumber(
 
   const updates = {
     fssaiNumber: fssaiNumber.trim(),
-    fssaiVerified: true,
-    verificationStatus: 'verified' as const,
+    fssaiVerified: false,
+    verificationStatus: 'pending' as const,
+    fssaiReviewedBy: null,
+    fssaiReviewedAt: null,
+    fssaiReviewNote: null,
   }
   await updateDoc(doc(db, 'users', uid), updates)
 
@@ -266,15 +289,61 @@ export async function verifyFssaiNumber(
 }
 
 // ── Add / replace FSSAI certificate file from the dashboard ───────────────────
-// Independent of number verification — a cook can attach or swap the
-// certificate photo/PDF at any time. Doesn't change fssaiVerified.
+// Uploading a new certificate queues the cook's documents for admin review.
 export async function uploadFssaiCertificate(uid: string, file: File): Promise<UserProfile> {
   const fileError = validateFssaiFile(file)
   if (fileError) fssaiError('fssai/file-invalid', fileError)
 
   const fssaiUrl = await uploadFssaiFile(uid, file)
-  const updates = { fssaiUrl }
+  const updates = {
+    fssaiUrl,
+    fssaiVerified: false,
+    verificationStatus: 'pending' as const,
+    fssaiReviewedBy: null,
+    fssaiReviewedAt: null,
+    fssaiReviewNote: null,
+  }
   await updateDoc(doc(db, 'users', uid), updates)
+
+  const cached = profileCache.get(uid)
+  const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
+  profileCache.set(uid, updatedProfile)
+  return updatedProfile
+}
+
+export async function resubmitCookApplication(
+  uid: string,
+  fssaiNumber: string,
+  file: File,
+): Promise<UserProfile> {
+  const numberError = validateFssaiNumber(fssaiNumber)
+  if (numberError) fssaiError('fssai/number-invalid', numberError)
+  const fileError = validateFssaiFile(file)
+  if (fileError) fssaiError('fssai/file-invalid', fileError)
+
+  const user = auth.currentUser
+  if (!user || user.uid !== uid) throw new Error('Sign in to resubmit your cook application.')
+  const fssaiUrl = await uploadFssaiFile(uid, file)
+  const updates = {
+    fssaiNumber: fssaiNumber.trim(),
+    fssaiUrl,
+    fssaiVerified: false,
+    verificationStatus: 'pending' as const,
+    fssaiReviewedBy: null,
+    fssaiReviewedAt: null,
+    fssaiReviewNote: null,
+  }
+  await updateDoc(doc(db, 'users', uid), updates)
+
+  const token = await user.getIdToken()
+  const response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? ''}/api/cooks/submit-for-review`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const result = await response.json().catch(() => ({})) as { message?: string }
+  if (!response.ok) {
+    throw new Error(result.message ?? 'Your documents were updated, but the application could not be resubmitted.')
+  }
 
   const cached = profileCache.get(uid)
   const updatedProfile = cached ? { ...cached, ...updates } : ({ uid, ...updates } as UserProfile)
@@ -288,7 +357,7 @@ export async function uploadFssaiCertificate(uid: string, file: File): Promise<U
 export async function fetchCooks(): Promise<UserProfile[]> {
   const q = query(collection(db, 'users'), where('role', '==', 'cook'))
   const snap = await getDocs(q)
-  return snap.docs.map((d) => d.data() as UserProfile)
+  return snap.docs.map((d) => normalizeFssaiReview(d.data() as UserProfile))
 }
 
 // ── Save / edit customer's location ───────────────────────────────────────────
@@ -490,7 +559,9 @@ export async function resetPassword(email: string): Promise<void> {
 export async function loginWithGoogle(): Promise<UserProfile | null> {
   const { user } = await signInWithPopup(auth, googleProvider)
 
-  if (profileCache.has(user.uid)) return profileCache.get(user.uid)!
+  if (profileCache.has(user.uid)) {
+    return profileCache.get(user.uid)!
+  }
 
   const snap = await getDoc(doc(db, 'users', user.uid))
   if (!snap.exists()) {
@@ -532,7 +603,7 @@ export async function loginWithGoogle(): Promise<UserProfile | null> {
     return profile
   }
 
-  const profile = snap.data() as UserProfile
+  const profile = normalizeFssaiReview(snap.data() as UserProfile)
   profileCache.set(user.uid, profile)
   return profile
 }
@@ -549,9 +620,27 @@ export async function fetchUserProfile(uid: string): Promise<UserProfile | null>
 
   const snap = await getDoc(doc(db, 'users', uid))
   if (!snap.exists()) return null
-  const profile = snap.data() as UserProfile
+  const profile = normalizeFssaiReview(snap.data() as UserProfile)
   profileCache.set(uid, profile)
   return profile
+}
+
+export function subscribeToUserProfile(
+  uid: string,
+  callback: (profile: UserProfile | null) => void,
+): () => void {
+  return onSnapshot(doc(db, 'users', uid), (snapshot) => {
+    if (!snapshot.exists()) {
+      profileCache.delete(uid)
+      callback(null)
+      return
+    }
+    const profile = normalizeFssaiReview(snapshot.data() as UserProfile)
+    profileCache.set(uid, profile)
+    callback(profile)
+  }, (error) => {
+    console.error('Could not listen for account status changes:', error)
+  })
 }
 
 // ── Auth state listener ───────────────────────────────────────────────────────
@@ -574,6 +663,8 @@ export function firebaseErrorMessage(code: string): string {
       return 'Invalid email or password.'
     case 'auth/too-many-requests':
       return 'Too many attempts. Please try again later.'
+    case 'auth/user-disabled':
+      return 'Sign-in is disabled for this account. Ask a KANA Admin to refresh the user list to restore status access.'
     case 'auth/popup-closed-by-user':
       return 'Google sign-in was cancelled.'
     case 'auth/network-request-failed':

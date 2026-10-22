@@ -13,14 +13,14 @@ import {
   Sparkles,
   Utensils,
   Banknote,
-  Instagram,
-  Facebook,
-  Twitter,
   Mic,
   Star,
+  ArrowLeft,
+  RotateCw,
 } from 'lucide-react'
 import { fetchCooks } from '../lib/authService'
 import { fetchDishesByCook, type Dish } from '../lib/dishService'
+import SupportInbox from './SupportInbox'
 import SteamMark from './SteamMark'
 import type { UserProfile } from '../types'
 
@@ -41,6 +41,17 @@ const CATEGORIES = [
   { id: 'south_indian', name: 'South Indian', image: 'https://images.pexels.com/photos/2403391/pexels-photo-2403391.jpeg?auto=compress&cs=tinysrgb&w=600' },
 ]
 
+const MENU_FOOD_IMAGES = {
+  burger: CATEGORIES[0].image.replace('w=600', 'w=1200'),
+  biryani: CATEGORIES[1].image.replace('w=600', 'w=1200'),
+  roll: CATEGORIES[2].image.replace('w=600', 'w=1200'),
+  noodles: CATEGORIES[3].image.replace('w=600', 'w=1200'),
+  indian: CATEGORIES[4].image.replace('w=600', 'w=1200'),
+  pizza: CATEGORIES[5].image.replace('w=600', 'w=1200'),
+  dessert: CATEGORIES[6].image.replace('w=600', 'w=1200'),
+  southIndian: CATEGORIES[7].image.replace('w=600', 'w=1200'),
+}
+
 // Platform-wide promos — these are KANA's own offers, not claims about any
 // specific kitchen's pricing, so they don't need to be backed by cook data.
 const OFFERS = [
@@ -60,6 +71,96 @@ const NEW_KITCHEN_WINDOW_DAYS = 14
 // "Budget friendly" means the kitchen's average dish price is at or below
 // this — a real number computed from that kitchen's own menu, not a guess.
 const BUDGET_FRIENDLY_THRESHOLD = 200
+
+const FOOTER_PAGES = {
+  company: {
+    title: 'A little more about KANA',
+    subtitle: 'Good food, made close to home.',
+    images: [MENU_FOOD_IMAGES.biryani, MENU_FOOD_IMAGES.pizza, MENU_FOOD_IMAGES.roll],
+    sections: [
+      {
+        title: 'About KANA',
+        description: 'KANA brings customers and independent home cooks together, making it easier to discover fresh, home-cooked meals from kitchens in the neighborhood.',
+        backDescription: 'Every kitchen has its own story, recipes, and way of cooking. Browse local menus, meet the cooks behind the meals, and find something made for your table.',
+        image: MENU_FOOD_IMAGES.burger,
+        imageAlt: 'Freshly prepared burger',
+      },
+      {
+        title: 'How it works',
+        description: 'Explore available kitchens, browse their menus, and choose delivery or self pickup when ordering. Order updates and details are available in your account.',
+        backDescription: 'Choose a kitchen and dishes, add them to your order, then select an available fulfilment option. Follow preparation and fulfilment updates from your order history.',
+        image: MENU_FOOD_IMAGES.biryani,
+        imageAlt: 'Freshly prepared biryani',
+      },
+      {
+        title: 'Trust & safety',
+        description: 'KANA reviews cook applications and FSSAI details before enabling a kitchen to sell. After an order, customers can leave a review or report an issue from Order history.',
+        backDescription: 'Only cooks approved by Admin can access selling features. Share honest feedback after your meal, and use the order issue option if something needs attention.',
+        image: MENU_FOOD_IMAGES.southIndian,
+        imageAlt: 'Freshly prepared South Indian meal',
+      },
+    ],
+  },
+  cooks: {
+    title: 'Cook with KANA',
+    subtitle: 'Share the food you love making with your neighborhood.',
+    images: [MENU_FOOD_IMAGES.indian, MENU_FOOD_IMAGES.roll, MENU_FOOD_IMAGES.dessert],
+    sections: [
+      {
+        title: 'Start selling on KANA',
+        description: 'Create a cook account and submit your kitchen details and FSSAI documents. You can sign in to follow your application; selling access begins after Admin verification.',
+        backDescription: 'After registering, upload your FSSAI certificate and provide accurate kitchen details. Sign in any time to view the review status; selling tools unlock once the application is approved.',
+        image: MENU_FOOD_IMAGES.dessert,
+        imageAlt: 'Freshly prepared dessert',
+      },
+      {
+        title: 'FSSAI verification',
+        description: 'Submit your FSSAI information for review. The Admin team checks the application before approving a cook account. Visit the official FSSAI portal for licensing information.',
+        backDescription: 'Before applying, make sure your licence details are current and the uploaded document is clear and readable. For licence requirements and official services, use the government FSSAI portal.',
+        image: MENU_FOOD_IMAGES.indian,
+        imageAlt: 'Fresh Indian dishes ready to serve',
+        actionUrl: 'https://foscos.fssai.gov.in/',
+      },
+      {
+        title: 'Cook resources',
+        description: 'Keep your kitchen profile, menu, availability, and FSSAI details accurate and up to date. Sign in to see your application status and manage your kitchen after approval.',
+        backDescription: 'A complete kitchen profile helps customers understand what you make. Keep dish descriptions, prices, photos, and availability current so customers can order with confidence.',
+        image: MENU_FOOD_IMAGES.noodles,
+        imageAlt: 'Freshly prepared noodles',
+      },
+    ],
+  },
+  support: {
+    title: 'Here when you need us',
+    subtitle: 'Find the right next step for your KANA question.',
+    images: [MENU_FOOD_IMAGES.pizza, MENU_FOOD_IMAGES.southIndian, MENU_FOOD_IMAGES.burger],
+    sections: [
+      {
+        title: 'Help center',
+        description: 'For help with an order, open Order history in your account and choose the available help or issue-reporting option for that order.',
+        backDescription: 'Order history includes your order status, payment information, and available actions. For a specific problem, report it from the order so the details are attached.',
+        image: MENU_FOOD_IMAGES.roll,
+        imageAlt: 'Freshly prepared rolls',
+      },
+      {
+        title: 'Contact us',
+        description: 'Send a message to KANA Admin and continue the conversation here. For a specific order concern, Order history also has an issue-reporting option.',
+        backDescription: 'Use the support conversation below to send a message to KANA Admin. Your messages and replies appear together in the thread; you can return to this page to continue the conversation.',
+        image: MENU_FOOD_IMAGES.pizza,
+        imageAlt: 'Freshly prepared pizza',
+      },
+      {
+        title: 'Terms & privacy',
+        description: 'KANA handles account and order information to provide the marketplace experience. Detailed terms and privacy information will be published here when available.',
+        backDescription: 'Your account details are used to provide marketplace features such as orders, delivery or pickup coordination, reviews, and support. Use only information needed to use your account.',
+        image: MENU_FOOD_IMAGES.indian,
+        imageAlt: 'Fresh Indian meal',
+      },
+    ],
+  },
+} as const
+
+type FooterPageKey = keyof typeof FOOTER_PAGES
 
 // Very rough "near you" signal: true only when the cook's own free-text
 // kitchen area and the customer's saved location share a comma-separated
@@ -158,6 +259,10 @@ export default function CustomerDashboard({ profile, onProfileUpdate, onOpenKitc
   // so the letter-by-letter reveal plays again instead of only once on the
   // very first load.
   const [heroAnimKey, setHeroAnimKey] = useState(0)
+  const [footerPage, setFooterPage] = useState<FooterPageKey | null>(null)
+  const [footerHeroSlide, setFooterHeroSlide] = useState(0)
+  const [flippedCards, setFlippedCards] = useState<Set<string>>(new Set())
+  const footerScrollPosition = useRef(0)
 
   const [cooks, setCooks] = useState<UserProfile[]>([])
   const [kitchensLoading, setKitchensLoading] = useState(true)
@@ -227,6 +332,14 @@ export default function CustomerDashboard({ profile, onProfileUpdate, onOpenKitc
     }, 7000)
     return () => clearInterval(intervalId)
   }, [])
+
+  useEffect(() => {
+    if (!footerPage) return
+    const intervalId = window.setInterval(() => {
+      setFooterHeroSlide((current) => (current + 1) % FOOTER_PAGES[footerPage].images.length)
+    }, 4000)
+    return () => window.clearInterval(intervalId)
+  }, [footerPage])
 
   // Auto-scroll logic for the categories slider
   useEffect(() => {
@@ -337,6 +450,148 @@ export default function CustomerDashboard({ profile, onProfileUpdate, onOpenKitc
   )
 
   const infiniteCategories = [...CATEGORIES, ...CATEGORIES, ...CATEGORIES, ...CATEGORIES]
+
+  function openFooterPage(page: FooterPageKey) {
+    footerScrollPosition.current = window.scrollY
+    setFlippedCards(new Set())
+    setFooterHeroSlide(0)
+    setFooterPage(page)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function closeFooterPage() {
+    setFooterPage(null)
+    requestAnimationFrame(() => window.scrollTo({ top: footerScrollPosition.current, behavior: 'smooth' }))
+  }
+
+  function toggleFooterCard(title: string) {
+    setFlippedCards((current) => {
+      const next = new Set(current)
+      if (next.has(title)) next.delete(title)
+      else next.add(title)
+      return next
+    })
+  }
+
+  if (footerPage) {
+    const page = FOOTER_PAGES[footerPage]
+    return (
+      <main className="min-h-screen bg-cream-50">
+        <div className="mx-auto max-w-7xl px-5 pb-16 pt-6 sm:px-8 lg:px-12">
+          <button
+            type="button"
+            onClick={closeFooterPage}
+            className="inline-flex items-center gap-2 rounded-full border border-charcoal-900/10 bg-white px-4 py-2.5 font-body text-[13px] font-semibold text-charcoal-900 shadow-sm transition hover:border-chili-500/30 hover:text-chili-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-chili-500"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to KANA
+          </button>
+
+          <section className="relative mt-6 min-h-[300px] overflow-hidden rounded-[2rem] bg-charcoal-900 sm:min-h-[380px]">
+            <div
+              className="absolute inset-0 flex transition-transform duration-1000 ease-in-out motion-reduce:transition-none"
+              style={{ width: `${page.images.length * 100}%`, transform: `translateX(-${footerHeroSlide * (100 / page.images.length)}%)` }}
+            >
+              {page.images.map((image, index) => (
+                <img key={`${image}-${index}`} src={image} alt="" className="h-full w-1/3 shrink-0 object-cover" />
+              ))}
+            </div>
+            <div className="absolute inset-0 bg-gradient-to-r from-charcoal-900/85 via-charcoal-900/55 to-charcoal-900/10" />
+            <div className="relative flex min-h-[300px] max-w-2xl flex-col justify-end p-7 text-white sm:min-h-[380px] sm:p-12">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.24em] text-gold-400">KANA · Good food, close to home</p>
+              <h1 className="mt-3 font-display text-4xl font-semibold leading-tight sm:text-6xl">{page.title}</h1>
+              <p className="mt-4 max-w-xl font-body text-base leading-relaxed text-white/85 sm:text-lg">{page.subtitle}</p>
+            </div>
+            <div className="absolute bottom-5 right-6 z-10 flex items-center gap-2 sm:bottom-7 sm:right-8">
+              {page.images.map((_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  aria-label={`Show food image ${index + 1}`}
+                  aria-current={footerHeroSlide === index ? 'true' : undefined}
+                  onClick={() => setFooterHeroSlide(index)}
+                  className={`h-2.5 rounded-full border border-white/80 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-charcoal-900 ${footerHeroSlide === index ? 'w-7 bg-white' : 'w-2.5 bg-white/45 hover:bg-white/75'}`}
+                />
+              ))}
+            </div>
+          </section>
+
+          <div className="mt-10 grid gap-5 md:grid-cols-3">
+            {page.sections.map((section, index) => (
+              <article key={section.title}>
+                <div className="group [perspective:1200px]">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${flippedCards.has(section.title) ? 'Show front of' : 'Flip'} ${section.title} card`}
+                    aria-pressed={flippedCards.has(section.title)}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        toggleFooterCard(section.title)
+                      }
+                    }}
+                    onClick={() => toggleFooterCard(section.title)}
+                    className={`relative h-[390px] w-full rounded-2xl text-left outline-none transition-transform duration-700 [transform-style:preserve-3d] focus-visible:ring-2 focus-visible:ring-chili-500 focus-visible:ring-offset-4 sm:h-[420px] ${flippedCards.has(section.title) ? '[transform:rotateY(180deg)]' : ''}`}
+                  >
+                    <div className="absolute inset-0 overflow-hidden rounded-2xl border border-charcoal-900/8 bg-white shadow-sm [backface-visibility:hidden]">
+                      <div className="relative h-56 overflow-hidden bg-cream-100">
+                        <img
+                          src={section.image}
+                          alt={section.imageAlt}
+                          onError={(event) => {
+                            event.currentTarget.onerror = null
+                            event.currentTarget.src = KITCHEN_PLACEHOLDER_IMAGE
+                          }}
+                          className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-charcoal-900/65 via-transparent to-transparent" />
+                        <span className="absolute left-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 font-display text-sm font-semibold text-chili-600 shadow-sm">0{index + 1}</span>
+                        <span className="absolute bottom-4 right-4 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-chili-600 shadow-sm"><RotateCw className="h-4 w-4" /></span>
+                      </div>
+                      <div className="p-6">
+                        <h2 className="font-display text-xl font-semibold text-charcoal-900">{section.title}</h2>
+                        <p className="mt-3 line-clamp-3 font-body text-[14px] leading-relaxed text-charcoal-900/60">{section.description}</p>
+                        <p className="mt-4 font-mono text-[10px] font-semibold uppercase tracking-widest text-chili-600">Tap to flip and read more</p>
+                      </div>
+                    </div>
+                    <div className="absolute inset-0 flex flex-col overflow-hidden rounded-2xl border border-chili-500/15 bg-gradient-to-br from-white to-cream-100 p-6 shadow-lg [backface-visibility:hidden] [transform:rotateY(180deg)] sm:p-7">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-chili-500/10 text-chili-600"><RotateCw className="h-4 w-4" /></span>
+                      <h2 className="mt-5 font-display text-xl font-semibold text-charcoal-900">{section.title}</h2>
+                      <p className="mt-3 overflow-y-auto font-body text-[14px] leading-relaxed text-charcoal-900/70">{section.backDescription}</p>
+                      {'actionUrl' in section && section.actionUrl && (
+                        <a
+                          href={section.actionUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => event.stopPropagation()}
+                          className="mt-5 inline-flex w-fit items-center gap-2 rounded-xl bg-chili-500 px-4 py-2.5 font-body text-[12px] font-semibold text-white transition hover:bg-chili-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-chili-500 focus-visible:ring-offset-2"
+                        >
+                          Visit official FSSAI portal <ArrowRight className="h-4 w-4" />
+                        </a>
+                      )}
+                      <p className="mt-auto pt-4 font-mono text-[10px] font-semibold uppercase tracking-widest text-chili-600">Tap to flip back</p>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+
+          {footerPage === 'support' && <SupportInbox profile={profile} />}
+
+          <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-charcoal-900/10 pt-6 text-center sm:flex-row sm:text-left">
+            <div className="flex items-center gap-2">
+              <SteamMark className="h-6 w-6 text-chili-500" />
+              <span className="font-display font-semibold text-charcoal-900">KANA</span>
+            </div>
+            <p className="font-body text-xs text-charcoal-900/45">© {new Date().getFullYear()} KANA. All rights reserved.</p>
+          </div>
+        </div>
+      </main>
+    )
+  }
 
   return (
     <div className="w-full bg-cream-50 pb-0">
@@ -699,69 +954,54 @@ export default function CustomerDashboard({ profile, onProfileUpdate, onOpenKitc
       </div>
 
       {/* ── Footer ── */}
-      <footer className="mt-20 border-t border-charcoal-900/8 bg-white">
-        <div className="px-6 py-14 sm:px-10 lg:px-16">
+      <footer className="mt-20 border-t border-charcoal-900/10 bg-gradient-to-b from-white to-cream-50">
+        <div className="px-6 py-12 sm:px-10 lg:px-16">
           <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-5">
             <div className="lg:col-span-2">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-chili-500 to-gold-500">
-                  <SteamMark className="h-4.5 w-4.5 text-white" />
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-chili-500 to-gold-500 shadow-sm">
+                  <SteamMark className="h-5 w-5 text-white" />
                 </div>
-                <span className="font-display text-lg font-semibold text-charcoal-900">KANA</span>
+                <span className="font-display text-xl font-semibold text-charcoal-900">KANA</span>
               </div>
-              <p className="mt-3 max-w-xs font-body text-[13px] leading-relaxed text-charcoal-900/55">
+              <p className="mt-3 max-w-xs font-body text-[13px] leading-relaxed text-charcoal-900/60">
                 Home-cooked meals from real kitchens in your neighborhood — no cloud kitchens, no chains.
               </p>
-              <div className="mt-5 flex items-center gap-3">
-                {[Instagram, Facebook, Twitter].map((Icon, idx) => (
-                  <div
-                    key={idx}
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-charcoal-900/10 text-charcoal-900/40"
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </div>
-                ))}
+            </div>
+
+            {([
+              { key: 'company', heading: 'Company', links: ['About KANA', 'How it works', 'Trust & safety'] },
+              { key: 'cooks', heading: 'For home cooks', links: ['Start selling on KANA', 'FSSAI verification', 'Cook resources'] },
+              { key: 'support', heading: 'Support', links: ['Help center', 'Contact us', 'Terms & privacy'] },
+            ] as const).map((group) => (
+              <div key={group.heading}>
+                <button
+                  type="button"
+                  onClick={() => openFooterPage(group.key)}
+                  className="font-mono text-[10px] font-semibold uppercase tracking-widest text-charcoal-900/50 transition hover:text-chili-600 focus:outline-none focus-visible:text-chili-600"
+                >
+                  {group.heading}
+                </button>
+                <ul className="mt-4 space-y-3">
+                  {group.links.map((label) => (
+                    <li key={label}>
+                      <button
+                        type="button"
+                        onClick={() => openFooterPage(group.key)}
+                        className="text-left font-body text-[13px] text-charcoal-900/65 transition hover:text-chili-600 focus:outline-none focus-visible:text-chili-600"
+                      >
+                        {label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
-            </div>
-
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-charcoal-900/40">Company</p>
-              <ul className="mt-4 space-y-2.5 font-body text-[13px] text-charcoal-900/55">
-                <li>About KANA</li>
-                <li>How it works</li>
-                <li>Trust & safety</li>
-              </ul>
-            </div>
-
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-charcoal-900/40">For home cooks</p>
-              <ul className="mt-4 space-y-2.5 font-body text-[13px] text-charcoal-900/55">
-                <li>Start selling on KANA</li>
-                <li>FSSAI verification</li>
-                <li>Cook resources</li>
-              </ul>
-            </div>
-
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-charcoal-900/40">Support</p>
-              <ul className="mt-4 space-y-2.5 font-body text-[13px] text-charcoal-900/55">
-                <li>Help center</li>
-                <li>Contact us</li>
-                <li>Terms & privacy</li>
-              </ul>
-            </div>
+            ))}
           </div>
 
-          <div className="mt-12 flex flex-col items-start justify-between gap-6 border-t border-charcoal-900/8 pt-8 sm:flex-row sm:items-center">
-            <p className="font-body text-[12px] text-charcoal-900/40">© 2026 KANA. All rights reserved.</p>
-            <div className="flex items-center gap-3">
-              <span className="rounded-lg border border-charcoal-900/10 px-3 py-2 font-body text-[12px] font-medium text-charcoal-900/40">
-                App Store · Coming soon
-              </span>
-              <span className="rounded-lg border border-charcoal-900/10 px-3 py-2 font-body text-[12px] font-medium text-charcoal-900/40">
-                Google Play · Coming soon
-              </span>
-            </div>
+          <div className="mt-10 flex flex-col items-start justify-between gap-5 border-t border-charcoal-900/10 pt-6 sm:flex-row sm:items-center">
+            <p className="font-body text-[12px] text-charcoal-900/45">© {new Date().getFullYear()} KANA. All rights reserved.</p>
+            <p className="font-body text-[12px] text-charcoal-900/45">Good food, made close to home.</p>
           </div>
         </div>
       </footer>

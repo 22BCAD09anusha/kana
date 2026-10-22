@@ -7,9 +7,11 @@ import CookMenu from './CookMenu'
 import CookOrders from './CookOrders'
 import DeliveryOrders from './DeliveryOrders'
 import OrderHistoryPanel from './OrderHistoryPanel'
+import CookReviews from './CookReviews'
+import AdminDashboard from './AdminDashboard'
 import OrderingPage, { type CartLine } from './OrderingPage'
 import LocationPicker, { reverseGeocode, geocodeAddress } from './LocationPicker'
-import { subscribeToCookOrders, subscribeToCustomerOrders, type Order } from '../lib/orderService'
+import { subscribeToCookOrders, subscribeToCustomerOrders, subscribeToCookReviews, type Order, type Review } from '../lib/orderService'
 import {
   logoutUser,
   verifyFssaiNumber,
@@ -115,6 +117,8 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
   const [profile, setProfile] = useState(initialProfile)
   const [cookView, setCookView] = useState<'overview' | 'menu' | 'orders'>('overview')
   const [dishCount, setDishCount] = useState<number | null>(null)
+  // The cook's dishes — also used to show dish names on customer reviews.
+  const [cookDishes, setCookDishes] = useState<Dish[]>([])
 
   // ── Live orders + notification badge (cook-only) ──
   // One Firestore listener backs both the "Orders received" stat and the
@@ -123,6 +127,8 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
   // the listener first attached.
   const [cookOrders, setCookOrders] = useState<Order[]>([])
   const [unseenOrderCount, setUnseenOrderCount] = useState(0)
+  // Customer reviews for this kitchen (cook-only), newest first.
+  const [cookReviews, setCookReviews] = useState<Review[]>([])
   const seenOrderIdsRef = useRef<Set<string> | null>(null)
   // Customer flow: which kitchen (if any) they've tapped into to view its
   // public menu. Null means they're on the browse/feed view.
@@ -182,22 +188,18 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
 
   // Add-FSSAI-later form state (number only — same simplified check as registration)
   const [fssaiNumber, setFssaiNumber] = useState('')
-  const [fssaiVerifying, setFssaiVerifying] = useState(false)
+  const [fssaiSubmitting, setFssaiSubmitting] = useState(false)
   const [fssaiError, setFssaiError] = useState<string | null>(null)
-  const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Certificate photo — separate, optional attachment (doesn't affect fssaiVerified)
   const [fssaiFileUploading, setFssaiFileUploading] = useState(false)
   const [fssaiFileError, setFssaiFileError] = useState<string | null>(null)
 
   // ── Kitchen profile (cook-only): cuisines, budget for two, rating ──
-  // Rating/reviewCount are cook-entered for now as a stand-in — once real
-  // orders exist, replace with an aggregate computed from customer reviews
-  // instead of letting cooks set their own number.
+  // Rating/reviewCount are no longer editable: they are the real average of
+  // customer reviews, written by submitReview in orderService.ts.
   const [selectedCuisines, setSelectedCuisines] = useState<string[]>(initialProfile.cuisines ?? [])
   const [budgetForTwo, setBudgetForTwo] = useState(initialProfile.budgetForTwo != null ? String(initialProfile.budgetForTwo) : '')
-  const [ratingInput, setRatingInput] = useState(initialProfile.rating != null ? String(initialProfile.rating) : '')
-  const [reviewCountInput, setReviewCountInput] = useState(initialProfile.reviewCount != null ? String(initialProfile.reviewCount) : '')
   const [kitchenProfileSaving, setKitchenProfileSaving] = useState(false)
   const [kitchenProfileError, setKitchenProfileError] = useState<string | null>(null)
   const [kitchenProfileSaved, setKitchenProfileSaved] = useState(false)
@@ -233,7 +235,10 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     if (profile.role !== 'cook') return
     let cancelled = false
     fetchDishesByCook(profile.uid).then((dishes) => {
-      if (!cancelled) setDishCount(dishes.length)
+      if (!cancelled) {
+        setDishCount(dishes.length)
+        setCookDishes(dishes)
+      }
     }).catch(() => {})
     return () => { cancelled = true }
   }, [profile.role, profile.uid, cookView])
@@ -260,6 +265,13 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
         newlyArrived.forEach((o) => seen.add(o.id))
       }
     })
+    return unsubscribe
+  }, [profile.role, profile.uid])
+
+  // Live list of reviews customers have left for this kitchen.
+  useEffect(() => {
+    if (profile.role !== 'cook') return
+    const unsubscribe = subscribeToCookReviews(profile.uid, setCookReviews)
     return unsubscribe
   }, [profile.role, profile.uid])
 
@@ -307,25 +319,15 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
       return
     }
 
-    const ratingNum = ratingInput.trim() === '' ? null : Number(ratingInput)
-    if (ratingNum !== null && (Number.isNaN(ratingNum) || ratingNum < 0 || ratingNum > 5)) {
-      setKitchenProfileError('Rating should be between 0 and 5.')
-      return
-    }
-
-    const reviewCountNum = reviewCountInput.trim() === '' ? null : Number(reviewCountInput)
-    if (reviewCountNum !== null && (Number.isNaN(reviewCountNum) || reviewCountNum < 0)) {
-      setKitchenProfileError('Enter a valid review count.')
-      return
-    }
-
     setKitchenProfileSaving(true)
     try {
       const updated = await updateKitchenProfile(profile.uid, {
         cuisines: selectedCuisines,
         budgetForTwo: budgetNum,
-        rating: ratingNum,
-        reviewCount: reviewCountNum,
+        // Not editable any more — pass the current real values straight back
+        // so saving this form never changes the review-based rating.
+        rating: profile.rating ?? null,
+        reviewCount: profile.reviewCount ?? null,
       })
       setProfile(updated)
       setKitchenProfileSaved(true)
@@ -362,9 +364,11 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
       const coords = (await geocodeAddress(trimmed)) ?? undefined
       const updated = await updateKitchenLocation(profile.uid, trimmed, coords)
       setProfile(updated)
-      if (!coords) {
-        setKitchenLocationError("Saved, but couldn't pin an exact location for distance-based routing — try a more specific address, or use current location instead.")
-      }
+      setKitchenLocationError(
+        coords
+          ? 'Saved. This pin is a guess from the typed address and can be off. Stand at your kitchen and tap "Use current location" so customers get exact directions.'
+          : "Saved, but couldn't pin an exact location. Use current location instead.",
+      )
     } catch {
       setKitchenLocationError('Could not save your kitchen location. Please try again.')
     } finally {
@@ -520,37 +524,24 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     await logoutUser()
   }
 
-  // Simulated FSSAI number verification — same pattern as registration.
-  // When a valid 14-digit number is entered, show a spinner for ~2s, then
-  // tick and persist it as verified. No file, no name match, no expiry.
-  useEffect(() => {
-    if (verifyTimerRef.current) {
-      clearTimeout(verifyTimerRef.current)
-      verifyTimerRef.current = null
+  async function handleFssaiNumberSubmit() {
+    const validationError = validateFssaiNumber(fssaiNumber)
+    if (validationError) {
+      setFssaiError(validationError)
+      return
     }
-    setFssaiVerifying(false)
+    setFssaiSubmitting(true)
     setFssaiError(null)
-
-    const trimmed = fssaiNumber.trim()
-    if (trimmed.length === 14 && !validateFssaiNumber(trimmed)) {
-      setFssaiVerifying(true)
-      verifyTimerRef.current = setTimeout(async () => {
-        try {
-          const updated = await verifyFssaiNumber(profile.uid, trimmed)
-          setProfile(updated)
-          setFssaiNumber('')
-        } catch (err: unknown) {
-          setFssaiError((err as { message?: string }).message ?? 'Something went wrong. Please try again.')
-        } finally {
-          setFssaiVerifying(false)
-        }
-      }, 2000)
+    try {
+      const updated = await verifyFssaiNumber(profile.uid, fssaiNumber)
+      setProfile(updated)
+      setFssaiNumber('')
+    } catch (err: unknown) {
+      setFssaiError((err as { message?: string }).message ?? 'Could not submit your license. Please try again.')
+    } finally {
+      setFssaiSubmitting(false)
     }
-
-    return () => {
-      if (verifyTimerRef.current) clearTimeout(verifyTimerRef.current)
-    }
-  }, [fssaiNumber, profile.uid])
+  }
 
   async function handleFssaiFileSelect(file: File | null) {
     if (!file) return
@@ -574,6 +565,10 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
 
+  if (profile.role === 'admin') {
+    return <AdminDashboard profile={profile} onLogout={handleLogout} />
+  }
+
   if (profile.role === 'cook' && cookView === 'menu') {
     return <CookMenu profile={profile} onBack={() => setCookView('overview')} />
   }
@@ -596,6 +591,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
           setIsCheckingOut(false)
           setViewingKitchen(null)
         }}
+        onCustomerUpdate={setProfile}
       />
     )
   }
@@ -846,36 +842,47 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                 ) : (
                   <div className="mt-4">
                     <div className="flex items-center gap-2">
-                      <div className="h-2 w-2 rounded-full bg-charcoal-900/20" />
-                      <span className="font-body text-[14px] text-charcoal-900/50">Not added</span>
+                      <div className={`h-2 w-2 rounded-full ${profile.verificationStatus === 'pending' ? 'bg-gold-500' : profile.verificationStatus === 'rejected' ? 'bg-chili-500' : 'bg-charcoal-900/20'}`} />
+                      <span className="font-body text-[14px] font-semibold text-charcoal-900/70">
+                        {profile.verificationStatus === 'pending'
+                          ? 'Waiting for admin review'
+                          : profile.verificationStatus === 'rejected'
+                            ? 'Documents need changes'
+                            : 'Not submitted'}
+                      </span>
                     </div>
                     <p className="mt-2 font-body text-[13px] text-charcoal-900/60">
-                      Add your FSSAI number to earn a verified trust badge on your kitchen — customers will see it. This builds customer confidence and can boost orders.
+                      Submit your FSSAI license number and certificate. The verified badge appears only after an admin reviews and approves your documents.
                     </p>
+                    {profile.fssaiNumber && (
+                      <p className="mt-1 font-mono text-[12px] text-charcoal-900/45">Submitted license: {profile.fssaiNumber}</p>
+                    )}
+                    {profile.fssaiReviewNote && profile.verificationStatus === 'rejected' && (
+                      <p className="mt-2 rounded-lg bg-chili-500/5 px-3 py-2 font-body text-[12px] text-chili-600">{profile.fssaiReviewNote}</p>
+                    )}
 
                     <div className="mt-4 rounded-xl border border-dashed border-gold-500/40 bg-cream-100 p-3.5">
-                      <div className="relative">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={14}
-                          value={fssaiNumber}
-                          onChange={(e) => setFssaiNumber(e.target.value.replace(/\D/g, ''))}
-                          placeholder="14-digit FSSAI number"
-                          className="w-full rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 pr-9 font-body text-[13px] text-charcoal-900 outline-none focus:border-gold-500/50"
-                        />
-                        {fssaiVerifying && (
-                          <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-gold-500" />
-                        )}
-                      </div>
-
-                      {fssaiVerifying && (
-                        <p className="mt-1.5 font-body text-[12px] text-gold-500">Verifying FSSAI number…</p>
-                      )}
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={fssaiNumber}
+                        onChange={(e) => { setFssaiNumber(e.target.value.replace(/\D/g, '')); setFssaiError(null) }}
+                        placeholder="14-digit FSSAI number"
+                        className="w-full rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 font-body text-[13px] text-charcoal-900 outline-none focus:border-gold-500/50"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleFssaiNumberSubmit}
+                        disabled={fssaiSubmitting || fssaiNumber.length !== 14}
+                        className="mt-2 rounded-lg bg-charcoal-900 px-3 py-2 font-body text-xs font-semibold text-white disabled:opacity-40"
+                      >
+                        {fssaiSubmitting ? 'Submitting…' : 'Submit license for review'}
+                      </button>
                       {fssaiError && (
                         <p className="mt-1.5 font-body text-[12px] text-chili-500">{fssaiError}</p>
                       )}
-                      {fssaiNumber.length > 0 && !fssaiVerifying && validateFssaiNumber(fssaiNumber) && (
+                      {fssaiNumber.length > 0 && validateFssaiNumber(fssaiNumber) && (
                         <p className="mt-1.5 font-body text-[12px] text-chili-500">{validateFssaiNumber(fssaiNumber)}</p>
                       )}
                     </div>
@@ -1172,42 +1179,28 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
 
                 <div>
                   <label className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">
-                    Rating <span className="normal-case text-charcoal-900/30">(0–5, for now)</span>
+                    Rating
                   </label>
-                  <div className="relative mt-1.5">
-                    <Star className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-charcoal-900/35" />
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      max="5"
-                      step="0.1"
-                      value={ratingInput}
-                      onChange={(e) => { setRatingInput(e.target.value); setKitchenProfileSaved(false) }}
-                      placeholder="4.8"
-                      className="w-full rounded-lg border border-charcoal-900/15 bg-white py-2.5 pl-8 pr-3 font-body text-[14px] text-charcoal-900 outline-none focus:border-gold-500/50"
-                    />
+                  <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-charcoal-900/10 bg-charcoal-900/[0.03] px-3 py-2.5">
+                    <Star className="h-3.5 w-3.5 text-gold-500" />
+                    <span className="font-body text-[14px] text-charcoal-900">
+                      {profile.rating != null ? profile.rating.toFixed(1) : 'No reviews yet'}
+                    </span>
                   </div>
                 </div>
 
                 <div>
                   <label className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">
-                    Review count
+                    Reviews
                   </label>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    value={reviewCountInput}
-                    onChange={(e) => { setReviewCountInput(e.target.value); setKitchenProfileSaved(false) }}
-                    placeholder="120"
-                    className="mt-1.5 w-full rounded-lg border border-charcoal-900/15 bg-white px-3 py-2.5 font-body text-[14px] text-charcoal-900 outline-none focus:border-gold-500/50"
-                  />
+                  <div className="mt-1.5 rounded-lg border border-charcoal-900/10 bg-charcoal-900/[0.03] px-3 py-2.5 font-body text-[14px] text-charcoal-900">
+                    {profile.reviewCount ?? 0}
+                  </div>
                 </div>
               </div>
 
               <p className="mt-2 font-body text-[12px] text-charcoal-900/40">
-                Rating and review count are self-reported for now. Once orders and customer reviews are live, these should switch to a real average computed from them instead.
+                Your rating is the average of reviews from customers whose orders you completed. It updates automatically.
               </p>
 
               {kitchenProfileError && (
@@ -1409,6 +1402,19 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                     })}
                   </div>
                 </div>
+
+                {/* Customer reviews — cooks only. Shows what each customer
+                    ordered, their rating, comment and photos, and lets the
+                    kitchen reply. */}
+                {profile.role === 'cook' && (
+                  <div className="mb-8">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="font-display text-lg font-semibold text-charcoal-900">Customer reviews</h3>
+                      <span className="font-body text-[13px] text-charcoal-900/50">{cookReviews.length}</span>
+                    </div>
+                    <CookReviews reviews={cookReviews} orders={cookOrders} dishes={cookDishes} />
+                  </div>
+                )}
 
                 {/* Order history — customers only. Just a heading + count
                     here; the actual list (which only grows) opens in its

@@ -9,7 +9,6 @@ export const ROLE_OPTIONS: RoleOption[] = [
   { id: 'customer', label: 'Customer' },
   { id: 'cook', label: 'Home Cook' },
   { id: 'delivery', label: 'Delivery Partner' },
-  { id: 'admin', label: 'Admin' },
 ]
 
 export interface LoginFormState {
@@ -82,5 +81,12 @@ export interface UserProfile {
   fssaiExpiryDate: string | null
   fssaiVerified: boolean
   verificationStatus: 'pending' | 'verified' | 'rejected' | 'upload_failed' | null
+  fssaiReviewedBy?: string | null
+  fssaiReviewedAt?: unknown
+  fssaiReviewNote?: string | null
+  accountStatus?: 'active' | 'suspended' | null
+  accountStatusReason?: string | null
+  accountStatusChangedAt?: unknown
+  accountStatusChangedBy?: string | null
   createdAt: unknown // Firestore Timestamp
 }

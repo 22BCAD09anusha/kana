@@ -1,6 +1,6 @@
-import { FormEvent, useState, useEffect, useRef } from 'react'
+import { FormEvent, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Eye, EyeOff, AlertCircle, Loader2, CheckCircle2, Upload, X } from 'lucide-react'
+import { Eye, EyeOff, AlertCircle, Loader2, Upload, X } from 'lucide-react'
 import SteamMark from './SteamMark'
 import { UserRole, UserProfile, ROLE_OPTIONS } from '../types'
 import {
@@ -31,42 +31,13 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [fssaiNumber, setFssaiNumber] = useState('')
-  const [fssaiVerifying, setFssaiVerifying] = useState(false)
-  const [fssaiVerified, setFssaiVerified] = useState(false)
   const [fssaiFile, setFssaiFile] = useState<File | null>(null)
   const [fssaiFileError, setFssaiFileError] = useState<string | null>(null)
   const [agreedToTerms, setAgreedToTerms] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [applicationSubmitted, setApplicationSubmitted] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
   const passwordsMismatch = confirmPassword.length > 0 && password !== confirmPassword
-
-  // Simulated FSSAI number verification
-  // When a valid 14-digit number is entered, show a loading spinner for ~2s then tick
-  useEffect(() => {
-    // Clear previous timer
-    if (verifyTimerRef.current) {
-      clearTimeout(verifyTimerRef.current)
-      verifyTimerRef.current = null
-    }
-    setFssaiVerified(false)
-    setFssaiVerifying(false)
-
-    const trimmed = fssaiNumber.trim()
-    if (trimmed.length === 14 && !validateFssaiNumber(trimmed)) {
-      // Valid 14-digit number — start simulated verification
-      setFssaiVerifying(true)
-      verifyTimerRef.current = setTimeout(() => {
-        setFssaiVerifying(false)
-        setFssaiVerified(true)
-      }, 2000)
-    }
-
-    return () => {
-      if (verifyTimerRef.current) clearTimeout(verifyTimerRef.current)
-    }
-  }, [fssaiNumber])
 
   function handleFssaiFileChange(file: File | null) {
     if (!file) {
@@ -83,9 +54,6 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
     e.preventDefault()
     if (passwordsMismatch || !agreedToTerms) return
     if (role === 'cook' && kitchenName.trim().length === 0) return
-    // If they typed an FSSAI number but it's still verifying, wait
-    if (fssaiVerifying) return
-
     setLoading(true)
     setError(null)
 
@@ -101,12 +69,16 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
         role === 'cook' ? kitchenLocation.trim() || undefined : undefined,
       )
       await logoutUser()
+      if (role === 'cook') {
+        setApplicationSubmitted(true)
+        return
+      }
       if (onNavigateLogin) onNavigateLogin()
     } catch (err: unknown) {
       const code = (err as { code?: string }).code ?? ''
       const message = (err as { message?: string }).message ?? ''
       // FSSAI validation errors carry their own human-readable message
-      setError(code.startsWith('fssai/') ? message : firebaseErrorMessage(code))
+      setError(code.startsWith('fssai/') || !code ? message : firebaseErrorMessage(code))
       setLoading(false)
     }
   }
@@ -130,11 +102,22 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
             Create your account
           </h1>
           <p className="mt-2 font-body text-base text-charcoal-900/70">
-            Join KANA as a customer, cook, delivery partner, or admin.
+            Join KANA as a customer, cook, or delivery partner.
           </p>
 
 
-          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+          {applicationSubmitted ? (
+            <div className="mt-8 rounded-2xl border border-green-700/20 bg-green-50 p-6">
+              <h2 className="font-display text-xl font-semibold text-green-900">Application submitted</h2>
+              <p className="mt-2 font-body text-sm leading-relaxed text-green-900/75">
+                Your cook account is in status-only mode while KANA reviews your FSSAI documents. Sign in with your email and password any time to check your application. Selling features unlock after Admin approval.
+                {error && <span className="mt-2 block">{error}</span>}
+              </p>
+              <button type="button" onClick={onNavigateLogin} className="mt-5 rounded-xl bg-charcoal-900 px-4 py-2.5 font-body text-sm font-semibold text-white">
+                Return to sign in
+              </button>
+            </div>
+          ) : <form onSubmit={handleSubmit} className="mt-8 space-y-5">
             <motion.div variants={fieldMotion} initial="hidden" animate="show" custom={0}>
               <label htmlFor="name" className="mb-1.5 block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
                 Full name
@@ -284,98 +267,39 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
 
                   <div className="mt-4 rounded-xl border border-dashed border-gold-500/40 bg-cream-100 p-4">
                     <p className="font-mono text-[11px] uppercase tracking-wide text-charcoal-900/80">
-                      FSSAI verification <span className="text-gold-500 normal-case">(optional)</span>
+                      FSSAI documents <span className="text-chili-500 normal-case">(required for cooks)</span>
                     </p>
                     <p className="mt-1 font-body text-[13px] text-charcoal-900/60">
-                      Adding your FSSAI license earns a verified badge on your kitchen — customers trust verified cooks more. You can always add it later.
+                      Submit your license number and certificate. Your cook account stays locked until an administrator reviews them. We’ll notify you by email.
                     </p>
 
                     <div className="mt-3">
                       <label htmlFor="fssai-number" className="mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-wide text-charcoal-900/70">
                         FSSAI license number
                       </label>
-                      <div className="relative">
-                        <input
-                          id="fssai-number"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={14}
-                          value={fssaiNumber}
-                          onChange={(e) => setFssaiNumber(e.target.value.replace(/\D/g, ''))}
-                          placeholder="14-digit number (optional)"
-                          className="input-field pr-10"
-                        />
-                        {/* Verification status indicator */}
-                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                          <AnimatePresence mode="wait">
-                            {fssaiVerifying && (
-                              <motion.div
-                                key="verifying"
-                                initial={{ opacity: 0, scale: 0.5 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.5 }}
-                                transition={{ duration: 0.2 }}
-                              >
-                                <Loader2 className="h-4 w-4 animate-spin text-gold-500" />
-                              </motion.div>
-                            )}
-                            {fssaiVerified && (
-                              <motion.div
-                                key="verified"
-                                initial={{ opacity: 0, scale: 0.5 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.5 }}
-                                transition={{ type: 'spring', stiffness: 300, damping: 15 }}
-                              >
-                                <CheckCircle2 className="h-4 w-4 text-green-500" />
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-                        </div>
-                      </div>
-                      {/* Status text below the input */}
-                      <AnimatePresence mode="wait">
-                        {fssaiVerifying && (
-                          <motion.p
-                            key="verifying-text"
-                            initial={{ opacity: 0, y: -4 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0 }}
-                            className="mt-1.5 font-body text-[12px] text-gold-500"
-                          >
-                            Verifying FSSAI number…
-                          </motion.p>
-                        )}
-                        {fssaiVerified && (
-                          <motion.p
-                            key="verified-text"
-                            initial={{ opacity: 0, y: -4 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0 }}
-                            className="mt-1.5 flex items-center gap-1 font-body text-[12px] font-semibold text-green-600"
-                          >
-                            <CheckCircle2 className="h-3 w-3" />
-                            FSSAI Verified
-                          </motion.p>
-                        )}
-                        {fssaiNumber.length > 0 && !fssaiVerifying && !fssaiVerified && validateFssaiNumber(fssaiNumber) && (
-                          <motion.p
-                            key="error-text"
-                            initial={{ opacity: 0, y: -4 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0 }}
-                            className="mt-1.5 font-body text-[12px] text-chili-500"
-                          >
-                            {validateFssaiNumber(fssaiNumber)}
-                          </motion.p>
-                        )}
-                      </AnimatePresence>
+                      <input
+                        id="fssai-number"
+                        type="text"
+                        required={role === 'cook'}
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={fssaiNumber}
+                        onChange={(e) => setFssaiNumber(e.target.value.replace(/\D/g, ''))}
+                        placeholder="14-digit license number"
+                        className="input-field"
+                      />
+                      {fssaiNumber.length > 0 && validateFssaiNumber(fssaiNumber) && (
+                        <p className="mt-1.5 font-body text-[12px] text-chili-500">{validateFssaiNumber(fssaiNumber)}</p>
+                      )}
+                      {fssaiNumber.length === 14 && !validateFssaiNumber(fssaiNumber) && (
+                        <p className="mt-1.5 font-body text-[12px] text-charcoal-900/50">Your license will be reviewed by KANA before the verified badge appears.</p>
+                      )}
                     </div>
 
                     {/* Certificate photo — optional, independent of number verification */}
                     <div className="mt-4">
                       <label htmlFor="fssai-file" className="mb-1.5 block font-mono text-[11px] font-semibold uppercase tracking-wide text-charcoal-900/70">
-                        Certificate photo <span className="text-charcoal-900/40 normal-case">(optional)</span>
+                        Certificate photo <span className="text-chili-500 normal-case">(required)</span>
                       </label>
                       {fssaiFile ? (
                         <div className="flex items-center justify-between rounded-lg border border-charcoal-900/15 bg-white px-3 py-2">
@@ -396,6 +320,7 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
                           <input
                             id="fssai-file"
                             type="file"
+                            required={role === 'cook' && !fssaiFile}
                             accept="image/jpeg,image/png,image/webp,application/pdf"
                             className="hidden"
                             onChange={(e) => handleFssaiFileChange(e.target.files?.[0] ?? null)}
@@ -440,7 +365,7 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
 
             <button
               type="submit"
-              disabled={!agreedToTerms || loading || fssaiVerifying}
+              disabled={!agreedToTerms || loading}
               className="btn-primary mt-1"
             >
               {loading ? (
@@ -452,7 +377,7 @@ export default function Register({ onNavigateLogin, onAuthSuccess }: RegisterPro
                 'Create account'
               )}
             </button>
-          </form>
+          </form>}
 
           <p className="mt-6 text-center font-body text-[14px] text-charcoal-900/65">
             Already on KANA?{' '}

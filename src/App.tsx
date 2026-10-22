@@ -5,7 +5,9 @@ import SplashScreen from './components/SplashScreen'
 import Login from './components/Login'
 import Register from './components/Register'
 import Dashboard from './components/Dashboard'
-import { onAuthChange, fetchUserProfile } from './lib/authService'
+import CookApplicationStatus from './components/CookApplicationStatus'
+import AccountStatus from './components/AccountStatus'
+import { onAuthChange, subscribeToUserProfile } from './lib/authService'
 import type { UserProfile } from './types'
 
 type Screen = 'splash' | 'login' | 'register'
@@ -16,17 +18,22 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null)
 
   useEffect(() => {
-    const unsubscribe = onAuthChange(async (user) => {
+    let unsubscribeProfile: (() => void) | null = null
+    const unsubscribeAuth = onAuthChange((user) => {
+      unsubscribeProfile?.()
+      unsubscribeProfile = null
       setAuthUser(user)
+      setProfile(null)
       if (user) {
-        // fetchUserProfile is cache-first: after login/register it returns instantly
-        const p = await fetchUserProfile(user.uid)
-        setProfile(p)
+        unsubscribeProfile = subscribeToUserProfile(user.uid, setProfile)
       } else {
         setProfile(null)
       }
     })
-    return unsubscribe
+    return () => {
+      unsubscribeProfile?.()
+      unsubscribeAuth()
+    }
   }, [])
 
   // Called by Login/Register when auth succeeds — sets profile immediately
@@ -38,6 +45,13 @@ export default function App() {
 
   // Logged in → Dashboard
   if (authUser && profile) {
+    if (profile.accountStatus === 'suspended') {
+      return <AccountStatus profile={profile} />
+    }
+    if (profile.role === 'cook'
+      && (!profile.fssaiVerified || profile.verificationStatus !== 'verified')) {
+      return <CookApplicationStatus profile={profile} />
+    }
     return <Dashboard profile={profile} />
   }
 

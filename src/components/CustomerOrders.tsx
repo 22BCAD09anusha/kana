@@ -1,12 +1,14 @@
 import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, Clock, MapPin, MessageSquare, Loader2, PackageCheck, Wallet, Smartphone } from 'lucide-react'
+import { ArrowLeft, Clock, MapPin, MessageSquare, Loader2, PackageCheck, Wallet, Smartphone, Store, KeyRound } from 'lucide-react'
 import SteamMark from './SteamMark'
 import {
   subscribeToCustomerOrders,
   isActiveStatus,
   ORDER_STATUS_LABELS,
   ORDER_STATUS_FLOW,
+  SELF_PICKUP_STATUS_FLOW,
+  isSelfPickupOrder,
   type Order,
   type OrderStatus,
 } from '../lib/orderService'
@@ -37,6 +39,7 @@ const STATUS_STYLES: Record<OrderStatus, string> = {
   accepted: 'bg-gold-400/10 text-gold-600 border-gold-400/30',
   preparing: 'bg-gold-500/10 text-gold-600 border-gold-500/30',
   out_for_delivery: 'bg-blue-500/10 text-blue-600 border-blue-500/30',
+  ready_for_pickup: 'bg-purple-500/10 text-purple-600 border-purple-500/30',
   completed: 'bg-green-600/10 text-green-700 border-green-600/30',
   cancelled: 'bg-charcoal-900/5 text-charcoal-900/50 border-charcoal-900/10',
 }
@@ -49,8 +52,17 @@ const STATUS_BLURB: Record<OrderStatus, string> = {
   accepted: 'The kitchen has accepted your order',
   preparing: 'Your food is being prepared',
   out_for_delivery: 'Your order is on its way',
+  ready_for_pickup: 'Your order is ready — collect it from the kitchen',
   completed: 'Delivered',
   cancelled: 'This order was cancelled',
+}
+
+// Self-pickup orders read differently: nothing is "on its way", and the end
+// state is "Picked up", not "Delivered".
+const PICKUP_BLURB: Partial<Record<OrderStatus, string>> = {
+  preparing: "Your food is being prepared — you'll collect it from the kitchen",
+  ready_for_pickup: 'Your order is ready — collect it from the kitchen',
+  completed: 'Picked up',
 }
 
 export default function CustomerOrders({ profile, onBack }: CustomerOrdersProps) {
@@ -166,7 +178,14 @@ export default function CustomerOrders({ profile, onBack }: CustomerOrdersProps)
           <div className="space-y-4">
             <AnimatePresence initial={false}>
               {visibleOrders.map((order, i) => {
-                const flowIdx = ORDER_STATUS_FLOW.indexOf(order.status)
+                const pickup = isSelfPickupOrder(order)
+                // A pickup order should never show delivery wording, even if
+                // its status was set to out_for_delivery.
+                const status: OrderStatus = pickup && order.status === 'out_for_delivery' ? 'ready_for_pickup' : order.status
+                const flow = pickup ? SELF_PICKUP_STATUS_FLOW : ORDER_STATUS_FLOW
+                const flowIdx = flow.indexOf(status)
+                const statusLabel = pickup && status === 'completed' ? 'Picked up' : ORDER_STATUS_LABELS[status]
+                const blurb = (pickup ? PICKUP_BLURB[status] : undefined) ?? STATUS_BLURB[status]
                 return (
                   <motion.div
                     key={order.id}
@@ -191,24 +210,24 @@ export default function CustomerOrders({ profile, onBack }: CustomerOrdersProps)
                             ) : (
                               <Smartphone className="h-3 w-3" />
                             )}
-                            {order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Paid online'}
+                            {order.paymentMethod === 'cod' ? (pickup ? 'Pay at pickup' : 'Cash on delivery') : 'Paid online'}
                           </span>
                         </p>
                       </div>
                       <span
-                        className={`shrink-0 rounded-full border px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-widest ${STATUS_STYLES[order.status]}`}
+                        className={`shrink-0 rounded-full border px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-widest ${STATUS_STYLES[status]}`}
                       >
-                        {ORDER_STATUS_LABELS[order.status]}
+                        {statusLabel}
                       </span>
                     </div>
 
                     {/* ── Status progress ── only meaningful for orders still
                         moving through the kitchen flow; a cancelled order
                         has no "next step" to visualize. */}
-                    {order.status !== 'cancelled' && (
+                    {status !== 'cancelled' && (
                       <div className="mt-3 border-t border-charcoal-900/8 pt-3">
                         <div className="flex items-center gap-1">
-                          {ORDER_STATUS_FLOW.map((step, idx) => (
+                          {flow.map((step, idx) => (
                             <div
                               key={step}
                               className={`h-1.5 flex-1 rounded-full ${
@@ -218,11 +237,22 @@ export default function CustomerOrders({ profile, onBack }: CustomerOrdersProps)
                           ))}
                         </div>
                         <p className="mt-2 font-body text-[12.5px] text-charcoal-900/60">
-                          {STATUS_BLURB[order.status]}
+                          {blurb}
                         </p>
                       </div>
                     )}
-                    {order.status === 'cancelled' && (
+
+                    {pickup && status === 'ready_for_pickup' && order.deliveryOtp && (
+                      <div className="mt-3 rounded-xl border border-dashed border-purple-500/40 bg-purple-500/5 px-3.5 py-3 text-center">
+                        <p className="flex items-center justify-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-purple-700">
+                          <KeyRound className="h-3.5 w-3.5" />
+                          Your pickup code
+                        </p>
+                        <p className="mt-1 font-mono text-[26px] font-bold tracking-[0.4em] text-charcoal-900">{order.deliveryOtp}</p>
+                        <p className="mt-1 font-body text-[11.5px] text-charcoal-900/50">Show this to the kitchen when you collect your order</p>
+                      </div>
+                    )}
+                    {status === 'cancelled' && (
                       <p className="mt-3 border-t border-charcoal-900/8 pt-3 font-body text-[12.5px] text-charcoal-900/60">
                         {STATUS_BLURB.cancelled}
                       </p>
@@ -247,10 +277,17 @@ export default function CustomerOrders({ profile, onBack }: CustomerOrdersProps)
                       })}
                     </div>
 
-                    <div className="mt-3 flex items-start gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
-                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />
-                      {order.deliveryAddress}
-                    </div>
+                    {pickup ? (
+                      <div className="mt-3 flex items-start gap-1.5 font-body text-[12.5px] font-medium text-purple-700">
+                        <Store className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        Self pickup · collect from the kitchen
+                      </div>
+                    ) : (
+                      <div className="mt-3 flex items-start gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />
+                        {order.deliveryAddress}
+                      </div>
+                    )}
                     {order.instructions && (
                       <div className="mt-1.5 flex items-start gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
                         <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />

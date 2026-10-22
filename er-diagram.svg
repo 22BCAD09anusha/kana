@@ -1,0 +1,211 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1900" height="1500" viewBox="0 0 1900 1500" role="img" aria-labelledby="title desc">
+  <title id="title">KANA Firestore ER diagram</title>
+  <desc id="desc">Entity relationship diagram showing the seven Firestore collections, their principal fields, and logical references.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #243247; }
+      .title { font-size: 34px; font-weight: 700; fill: #17243a; }
+      .subtitle { font-size: 16px; fill: #526278; }
+      .entity { fill: #fff; stroke: #bdc9d8; stroke-width: 2; rx: 12; }
+      .head { fill: #eaf0f8; }
+      .head-user { fill: #e5efff; }
+      .head-order { fill: #fff0df; }
+      .head-other { fill: #e8f5ef; }
+      .name { font-size: 20px; font-weight: 700; fill: #17243a; }
+      .kind { font-size: 12px; fill: #65758b; }
+      .field { font-family: Consolas, "Courier New", monospace; font-size: 14px; }
+      .key { font-weight: 700; fill: #a14d16; }
+      .muted { fill: #66768b; }
+      .link { fill: none; stroke: #697d96; stroke-width: 2.2; }
+      .link-dash { fill: none; stroke: #8798ac; stroke-width: 2; stroke-dasharray: 7 6; }
+      .label-bg { fill: #fff; stroke: #d7e0ea; stroke-width: 1; rx: 6; }
+      .rel { font-size: 13px; font-weight: 600; fill: #40516a; }
+      .note { font-size: 14px; fill: #526278; }
+      .legend { font-size: 13px; fill: #526278; }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#697d96"/>
+    </marker>
+  </defs>
+
+  <rect width="1900" height="1500" fill="#f5f7fb"/>
+  <text x="55" y="60" class="title">KANA — Firestore ER Diagram</text>
+  <text x="55" y="88" class="subtitle">Collections are shown as entities. References are logical IDs (not SQL-enforced foreign keys).</text>
+
+  <!-- Relationships are behind the entity cards. -->
+  <path class="link" d="M510 220 H660" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="536" y="194" width="100" height="24"/>
+  <text class="rel" x="546" y="211">cookId · 1:N</text>
+
+  <path class="link" d="M510 395 H620 V550 H680" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="544" y="517" width="112" height="24"/>
+  <text class="rel" x="553" y="534">customerId</text>
+  <path class="link" d="M510 470 H640 V705 H680" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="545" y="673" width="88" height="24"/>
+  <text class="rel" x="554" y="690">cookId</text>
+  <path class="link-dash" d="M510 540 H655 V865 H680" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="542" y="833" width="125" height="24"/>
+  <text class="rel" x="551" y="850">deliveryPartnerId</text>
+
+  <path class="link" d="M1220 535 H1260 V300 H1300" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="1225" y="395" width="70" height="24"/>
+  <text class="rel" x="1234" y="412">orderId</text>
+  <path class="link" d="M1220 715 H1300" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="1228" y="687" width="65" height="24"/>
+  <text class="rel" x="1236" y="704">orderId</text>
+  <path class="link" d="M510 700 H580 V1240 H680" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="520" y="1198" width="120" height="24"/>
+  <text class="rel" x="529" y="1215">toUserId · 1:N</text>
+  <path class="link" d="M510 760 H600 V1370 H680" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="520" y="1330" width="132" height="24"/>
+  <text class="rel" x="529" y="1347">customerId / senderId</text>
+
+  <path class="link" d="M1220 925 H1300" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="1224" y="895" width="70" height="24"/>
+  <text class="rel" x="1233" y="912">cartLines</text>
+  <path class="link" d="M1050 995 V1050" marker-end="url(#arrow)"/>
+  <rect class="label-bg" x="1062" y="1007" width="65" height="24"/>
+  <text class="rel" x="1070" y="1024">orderId</text>
+
+  <!-- USER -->
+  <g>
+    <rect class="entity" x="55" y="115" width="455" height="715"/>
+    <path class="head-user" d="M67 115 H498 Q510 115 510 127 V165 H55 V127 Q55 115 67 115 Z"/>
+    <text class="name" x="78" y="147">USER</text>
+    <text class="kind" x="195" y="146">users/{uid} · shared role-based profile</text>
+    <text class="field" x="78" y="194"><tspan class="key">PK</tspan> uid</text>
+    <text class="field" x="78" y="219">name, email, role, phone, photoUrl</text>
+    <text class="field" x="78" y="244">kitchenName, kitchenLocation, cuisines</text>
+    <text class="field" x="78" y="269">budgetForTwo, rating, reviewCount</text>
+    <text class="field" x="78" y="294">savedLocation, savedLat, savedLng</text>
+    <text class="field" x="78" y="319">kitchenLat, kitchenLng</text>
+    <text class="field" x="78" y="344">deliveryLocation, deliveryLat, deliveryLng</text>
+    <text class="field" x="78" y="369">fssaiUrl, fssaiNumber, fssaiHolderName</text>
+    <text class="field" x="78" y="394">fssaiExpiryDate, fssaiVerified, verificationStatus</text>
+    <text class="field" x="78" y="419">fssaiReviewedBy, fssaiReviewedAt, fssaiReviewNote</text>
+    <text class="field" x="78" y="444">accountStatus, accountStatusReason</text>
+    <text class="field" x="78" y="469">accountStatusChangedAt, accountStatusChangedBy</text>
+    <text class="field" x="78" y="494">ratingSum, ratingCount, lastReviewId</text>
+    <text class="field muted" x="78" y="535">Role-specific profile fields:</text>
+    <text class="field muted" x="78" y="560">customer: saved delivery location + coordinates</text>
+    <text class="field muted" x="78" y="585">cook: kitchen, cuisine, FSSAI and rating details</text>
+    <text class="field muted" x="78" y="610">delivery: delivery location + coordinates</text>
+    <text class="field" x="78" y="650">createdAt</text>
+    <text class="note" x="78" y="700">Admin is a role/claim; it is not a separate</text>
+    <text class="note" x="78" y="722">Firestore collection/entity.</text>
+  </g>
+
+  <!-- DISH -->
+  <g>
+    <rect class="entity" x="680" y="115" width="540" height="250"/>
+    <path class="head" d="M692 115 H1208 Q1220 115 1220 127 V165 H680 V127 Q680 115 692 115 Z"/>
+    <text class="name" x="703" y="147">DISH</text>
+    <text class="kind" x="790" y="146">dishes/{dishId}</text>
+    <text class="field" x="703" y="194"><tspan class="key">PK</tspan> id</text>
+    <text class="field" x="703" y="219"><tspan class="key">FK</tspan> cookId → users.uid</text>
+    <text class="field" x="703" y="244">name, price, description, category</text>
+    <text class="field" x="703" y="269">imageUrl, isAvailable</text>
+    <text class="field" x="703" y="294">createdAt, updatedAt</text>
+    <text class="note" x="703" y="333">One cook owns many dishes.</text>
+  </g>
+
+  <!-- ORDER -->
+  <g>
+    <rect class="entity" x="680" y="405" width="540" height="590"/>
+    <path class="head-order" d="M692 405 H1208 Q1220 405 1220 417 V455 H680 V417 Q680 405 692 405 Z"/>
+    <text class="name" x="703" y="437">ORDER</text>
+    <text class="kind" x="810" y="436">orders/{orderId} · backend-created</text>
+    <text class="field" x="703" y="484"><tspan class="key">PK</tspan> id / orderId</text>
+    <text class="field" x="703" y="509"><tspan class="key">FK</tspan> customerId → users.uid</text>
+    <text class="field" x="703" y="534"><tspan class="key">FK</tspan> cookId → users.uid</text>
+    <text class="field" x="703" y="559"><tspan class="key">FK</tspan> deliveryPartnerId → users.uid (optional)</text>
+    <text class="field" x="703" y="584">cartLines[]: dishId, quantity (embedded)</text>
+    <text class="field" x="703" y="609">customerName, total, deliveryAddress, instructions</text>
+    <text class="field" x="703" y="634">status, paymentStatus, paymentMethod</text>
+    <text class="field" x="703" y="659">fulfillmentChoice, fulfillmentMode, distanceKm</text>
+    <text class="field" x="703" y="684">deliveryPartnerName, deliveryPartnerPhone</text>
+    <text class="field" x="703" y="709">deliveryOtp, cashCollected, refundStatus</text>
+    <text class="field" x="703" y="734">deliveryPartnerLat, deliveryPartnerLng</text>
+    <text class="field" x="703" y="759">kitchenLat, kitchenLng, kitchenLocation</text>
+    <text class="field" x="703" y="784">customerLat, customerLng</text>
+    <text class="field" x="703" y="809">etaMinutes, etaDeadlineAt, deliveryPhase</text>
+    <text class="field" x="703" y="834">cancelledBy, reviewed, reviewRating</text>
+    <text class="field" x="703" y="859">razorpayPaymentId, razorpayRefundId</text>
+    <text class="field" x="703" y="884">createdAt, updatedAt, cancelledAt</text>
+    <text class="note" x="703" y="930">One order may have a review and an issue.</text>
+    <text class="note" x="703" y="953">Cart lines reference dishes by ID; not a collection.</text>
+  </g>
+
+  <!-- REVIEW -->
+  <g>
+    <rect class="entity" x="1300" y="115" width="545" height="300"/>
+    <path class="head-other" d="M1312 115 H1833 Q1845 115 1845 127 V165 H1300 V127 Q1300 115 1312 115 Z"/>
+    <text class="name" x="1323" y="147">REVIEW</text>
+    <text class="kind" x="1435" y="146">reviews/{orderId}</text>
+    <text class="field" x="1323" y="194"><tspan class="key">PK, FK</tspan> id / orderId → orders.id</text>
+    <text class="field" x="1323" y="219"><tspan class="key">FK</tspan> customerId → users.uid</text>
+    <text class="field" x="1323" y="244"><tspan class="key">FK</tspan> cookId → users.uid</text>
+    <text class="field" x="1323" y="269">customerName, rating, comment, imageUrls[]</text>
+    <text class="field" x="1323" y="294">cookReply, cookReplyAt, createdAt</text>
+    <text class="note" x="1323" y="347">Zero or one review per order.</text>
+    <text class="note" x="1323" y="370">One customer review targets one cook.</text>
+  </g>
+
+  <!-- ISSUE -->
+  <g>
+    <rect class="entity" x="1300" y="470" width="545" height="360"/>
+    <path class="head-other" d="M1312 470 H1833 Q1845 470 1845 482 V520 H1300 V482 Q1300 470 1312 470 Z"/>
+    <text class="name" x="1323" y="502">ISSUE</text>
+    <text class="kind" x="1410" y="501">issues/{orderId}</text>
+    <text class="field" x="1323" y="549"><tspan class="key">PK, FK</tspan> id / orderId → orders.id</text>
+    <text class="field" x="1323" y="574"><tspan class="key">FK</tspan> customerId → users.uid</text>
+    <text class="field" x="1323" y="599"><tspan class="key">FK</tspan> cookId → users.uid</text>
+    <text class="field" x="1323" y="624">customerName, type, description, imageUrls[]</text>
+    <text class="field" x="1323" y="649">total, paymentMethod, status</text>
+    <text class="field" x="1323" y="674">adminResponse, createdAt, resolvedAt</text>
+    <text class="note" x="1323" y="727">Zero or one issue per order.</text>
+    <text class="note" x="1323" y="750">Types: spoilt, wrong_item, missing_item, other.</text>
+    <text class="note" x="1323" y="773">Status: open, refund_approved, rejected, resolved.</text>
+  </g>
+
+  <!-- NOTIFICATION -->
+  <g>
+    <rect class="entity" x="680" y="1050" width="540" height="220"/>
+    <path class="head" d="M692 1050 H1208 Q1220 1050 1220 1062 V1100 H680 V1062 Q680 1050 692 1050 Z"/>
+    <text class="name" x="703" y="1082">NOTIFICATION</text>
+    <text class="kind" x="875" y="1081">notifications/{notificationId}</text>
+    <text class="field" x="703" y="1129"><tspan class="key">PK</tspan> id</text>
+    <text class="field" x="703" y="1154"><tspan class="key">FK</tspan> toUserId → users.uid</text>
+    <text class="field" x="703" y="1179"><tspan class="key">FK</tspan> orderId → orders.id</text>
+    <text class="field" x="703" y="1204">type, message, read, createdAt</text>
+    <text class="note" x="703" y="1247">Each notification is for one user and one order.</text>
+  </g>
+
+  <!-- SUPPORT MESSAGE -->
+  <g>
+    <rect class="entity" x="680" y="1300" width="540" height="170"/>
+    <path class="head" d="M692 1300 H1208 Q1220 1300 1220 1312 V1350 H680 V1312 Q680 1300 692 1300 Z"/>
+    <text class="name" x="703" y="1332">SUPPORT_MESSAGE</text>
+    <text class="kind" x="907" y="1331">supportMessages/{messageId}</text>
+    <text class="field" x="703" y="1379"><tspan class="key">PK</tspan> id</text>
+    <text class="field" x="703" y="1404"><tspan class="key">FK</tspan> customerId, senderId → users.uid</text>
+    <text class="field" x="703" y="1429">threadId, customerName, customerEmail, senderRole</text>
+    <text class="field" x="703" y="1454">senderName, body, createdAt</text>
+  </g>
+
+  <!-- CART LINE logical data note -->
+  <g>
+    <rect class="entity" x="1300" y="900" width="545" height="175"/>
+    <path class="head" d="M1312 900 H1833 Q1845 900 1845 912 V950 H1300 V912 Q1300 900 1312 900 Z"/>
+    <text class="name" x="1323" y="932">CART_LINE (embedded value)</text>
+    <text class="field" x="1323" y="979"><tspan class="key">FK</tspan> dishId → dishes.id</text>
+    <text class="field" x="1323" y="1004">quantity</text>
+    <text class="note" x="1323" y="1042">Stored inside orders.cartLines[]; not a collection.</text>
+  </g>
+
+  <rect x="1300" y="1120" width="545" height="145" fill="#edf2f8" stroke="#d1dce8" rx="10"/>
+  <text class="rel" x="1322" y="1154">Relationship summary</text>
+  <text class="legend" x="1322" y="1180">USER 1:N DISH, ORDER, REVIEW, ISSUE, NOTIFICATION, SUPPORT_MESSAGE</text>
+  <text class="legend" x="1322" y="1205">ORDER 1:0..1 REVIEW and ISSUE; ORDER 1:N NOTIFICATION</text>
+  <text class="legend" x="1322" y="1230">DISH 1:N embedded CART_LINE references; ORDER contains CART_LINE[]</text>
+</svg>

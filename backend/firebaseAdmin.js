@@ -1,11 +1,13 @@
+const { cert, initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
-const admin = require('firebase-admin');
 const serviceAccount = require('./serviceAccountKey.json');
 
-admin.initializeApp({
-  credential: admin.cert(serviceAccount), 
+const app = initializeApp({
+  credential: cert(serviceAccount),
 });
 
-const db = getFirestore();
+const auth = getAuth(app);
+const db = getFirestore(app);
 
-module.exports = { db, admin };
+module.exports = { auth, db };

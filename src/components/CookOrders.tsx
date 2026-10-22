@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, Clock, MapPin, MessageSquare, ChevronRight, Loader2, PackageCheck, Navigation, Bike, Phone } from 'lucide-react'
+import { ArrowLeft, Clock, MapPin, MessageSquare, ChevronRight, Loader2, PackageCheck, Navigation, Bike, Phone, Store, KeyRound, Banknote, Check } from 'lucide-react'
 import SteamMark from './SteamMark'
 import {
   subscribeToCookOrders,
@@ -9,6 +9,10 @@ import {
   isActiveStatus,
   ensureOrderFulfillmentMode,
   notifyNearbyDeliveryPartners,
+  NoDeliveryPartnerError,
+  isSelfPickupOrder,
+  markReadyForPickup,
+  completePickupOrder,
   ORDER_STATUS_LABELS,
   type Order,
   type OrderStatus,
@@ -57,12 +61,27 @@ const STATUS_STYLES: Record<OrderStatus, string> = {
 const ACTION_LABELS: Partial<Record<OrderStatus, string>> = {
   pending: 'Accept order',
   accepted: 'Start preparing',
-  ready_for_pickup: 'Mark picked up',
+  // ready_for_pickup has no plain button on purpose: handing the food over
+  // goes through the pickup-code panel (see completePickupOrder).
+}
+
+// Badge text/colour for the cook's card. A self-pickup order must never read
+// "Out for delivery" / "Delivered" — it's "Ready for pickup" and "Collected".
+function getBadge(order: Order, pickup: boolean): { label: string; style: string } {
+  if (pickup) {
+    if (order.status === 'out_for_delivery' || order.status === 'ready_for_pickup') {
+      return { label: 'Ready for pickup', style: STATUS_STYLES.ready_for_pickup }
+    }
+    if (order.status === 'completed') {
+      return { label: 'Collected', style: STATUS_STYLES.completed }
+    }
+  }
+  return { label: ORDER_STATUS_LABELS[order.status], style: STATUS_STYLES[order.status] }
 }
 
 function getActionLabel(order: Order): string | undefined {
   if (order.status === 'preparing') {
-    return order.fulfillmentMode === 'self_pickup' ? 'Ready for pickup' : 'Mark out for delivery'
+    return isSelfPickupOrder(order) ? 'Mark ready for pickup' : 'Mark out for delivery'
   }
   return ACTION_LABELS[order.status]
 }
@@ -81,6 +100,14 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
   // fails (e.g. none registered yet) — advancing to out_for_delivery is
   // held back in that case, same as the old assignDeliveryPartner behavior.
   const [advanceErrors, setAdvanceErrors] = useState<Record<string, string>>({})
+
+  // ── Self-pickup handover — one order at a time ──
+  // The customer shows a 4-digit code; the cook types it in (and, for cash
+  // orders, confirms the money was taken) before the order is closed.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  const [otpInput, setOtpInput] = useState('')
+  const [cashConfirmed, setCashConfirmed] = useState(false)
+  const [completeError, setCompleteError] = useState<string | null>(null)
 
   useEffect(() => {
     setLoading(true)
@@ -124,14 +151,19 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
   // fields, so this is safe to re-run every time the order list changes.
   useEffect(() => {
     orders.forEach((order) => {
-      if (isActiveStatus(order.status) && order.fulfillmentMode == null) {
+      const needsPickupLocationSnapshot =
+        isSelfPickupOrder(order) &&
+        !(order.kitchenLat != null && order.kitchenLng != null) &&
+        !order.kitchenLocation?.trim()
+      if (isActiveStatus(order.status) && (order.fulfillmentMode == null || needsPickupLocationSnapshot)) {
         ensureOrderFulfillmentMode(order).catch(() => {})
       }
     })
   }, [orders])
 
   async function handleAdvance(order: Order) {
-    const next = nextStatus(order.status, order.fulfillmentMode)
+    const pickup = isSelfPickupOrder(order)
+    const next = nextStatus(order.status, pickup ? 'self_pickup' : order.fulfillmentMode)
     if (!next) return
     setUpdatingId(order.id)
     setAdvanceErrors((prev) => {
@@ -147,10 +179,27 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
       // on the delivery side), so if this fails (e.g. no delivery partners
       // registered at all) the order is held back rather than going out
       // for delivery with no way to ever get picked up.
-      if (next === 'out_for_delivery' && !order.deliveryPartnerId) {
-        await notifyNearbyDeliveryPartners(order)
+      if (pickup && next === 'ready_for_pickup') {
+        // Self pickup: no partner matching at all — just flag it ready and
+        // generate the customer's pickup code.
+        await markReadyForPickup(order.id)
+      } else {
+        if (next === 'out_for_delivery' && !order.deliveryPartnerId) {
+          try {
+            await notifyNearbyDeliveryPartners(order)
+          } catch (err) {
+            if (err instanceof NoDeliveryPartnerError) {
+              // Nobody to deliver it — switch this order to self-pickup
+              // (ready for pickup + 4-digit code for the customer) instead
+              // of leaving the cook stuck on "Mark out for delivery".
+              await markReadyForPickup(order.id)
+              return
+            }
+            throw err
+          }
+        }
+        await updateOrderStatus(order.id, next)
       }
-      await updateOrderStatus(order.id, next)
       // No local setOrders call needed — the live listener above will pick
       // up the change and re-render with the confirmed new status.
     } catch (err) {
@@ -158,6 +207,26 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
         ...prev,
         [order.id]: err instanceof Error ? err.message : 'Could not notify delivery partners. Please try again.',
       }))
+    } finally {
+      setUpdatingId(null)
+    }
+  }
+
+  function openConfirm(order: Order) {
+    setConfirmingId(order.id)
+    setOtpInput('')
+    setCashConfirmed(false)
+    setCompleteError(null)
+  }
+
+  async function handleConfirmPickup(order: Order) {
+    setUpdatingId(order.id)
+    setCompleteError(null)
+    try {
+      await completePickupOrder(order.id, otpInput, cashConfirmed)
+      setConfirmingId(null)
+    } catch (err) {
+      setCompleteError(err instanceof Error ? err.message : 'Could not complete this pickup. Please try again.')
     } finally {
       setUpdatingId(null)
     }
@@ -229,8 +298,10 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
           <div className="space-y-4">
             <AnimatePresence initial={false}>
               {visibleOrders.map((order, i) => {
-                const action = nextStatus(order.status, order.fulfillmentMode)
+                const pickup = isSelfPickupOrder(order)
+                const action = nextStatus(order.status, pickup ? 'self_pickup' : order.fulfillmentMode)
                 const actionLabel = getActionLabel(order)
+                const badge = getBadge(order, pickup)
                 return (
                   <motion.div
                     key={order.id}
@@ -249,13 +320,13 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
                         <p className="mt-0.5 flex items-center gap-1 font-mono text-[11px] text-charcoal-900/40">
                           <Clock className="h-3 w-3" />
                           {formatTime(order.createdAt?.seconds)} ·{' '}
-                          {order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Paid online'}
+                          {order.paymentMethod === 'cod' ? (pickup ? 'Pay at pickup' : 'Cash on delivery') : 'Paid online'}
                         </p>
                       </div>
                       <span
-                        className={`shrink-0 rounded-full border px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-widest ${STATUS_STYLES[order.status]}`}
+                        className={`shrink-0 rounded-full border px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-widest ${badge.style}`}
                       >
-                        {ORDER_STATUS_LABELS[order.status]}
+                        {badge.label}
                       </span>
                     </div>
 
@@ -278,10 +349,17 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
                       })}
                     </div>
 
-                    <div className="mt-3 flex items-start gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
-                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />
-                      {order.deliveryAddress}
-                    </div>
+                    {pickup ? (
+                      <div className="mt-3 flex items-start gap-1.5 font-body text-[12.5px] font-medium text-purple-700">
+                        <Store className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        Self pickup · the customer will collect this from your kitchen
+                      </div>
+                    ) : (
+                      <div className="mt-3 flex items-start gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />
+                        {order.deliveryAddress}
+                      </div>
+                    )}
                     {order.instructions && (
                       <div className="mt-1.5 flex items-start gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
                         <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />
@@ -289,7 +367,7 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
                       </div>
                     )}
 
-                    {order.distanceKm != null && (
+                    {!pickup && order.distanceKm != null && (
                       <div className="mt-1.5 flex items-center gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
                         <Navigation className="h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />
                         {order.distanceKm.toFixed(1)} km away ·{' '}
@@ -297,7 +375,7 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
                       </div>
                     )}
 
-                    {order.deliveryPartnerName ? (
+                    {pickup ? null : order.deliveryPartnerName ? (
                       <div className="mt-3 flex items-center gap-2 rounded-xl border border-blue-500/15 bg-blue-500/5 px-3 py-2.5">
                         <Bike className="h-4 w-4 shrink-0 text-blue-600" />
                         <div className="min-w-0">
@@ -322,6 +400,82 @@ export default function CookOrders({ profile, onBack }: CookOrdersProps) {
 
                     {advanceErrors[order.id] && (
                       <p className="mt-3 font-body text-[12.5px] text-chili-600">{advanceErrors[order.id]}</p>
+                    )}
+
+                    {pickup && order.status === 'completed' && (
+                      <p className="mt-3 flex items-center gap-1.5 font-body text-[12.5px] font-medium text-green-700">
+                        <Check className="h-3.5 w-3.5" />
+                        Customer collected this order
+                      </p>
+                    )}
+
+                    {pickup && order.status === 'ready_for_pickup' && (
+                      <div className="mt-4">
+                        {confirmingId !== order.id ? (
+                          <>
+                            <p className="mb-2.5 flex items-center gap-1.5 font-body text-[12.5px] text-charcoal-900/60">
+                              <Store className="h-3.5 w-3.5 text-purple-600" />
+                              Waiting for the customer to come and collect their order
+                            </p>
+                            <button
+                              onClick={() => openConfirm(order)}
+                              className="flex items-center gap-1.5 rounded-full bg-chili-500 px-4 py-2 font-body text-[13px] font-semibold text-white shadow-sm transition hover:bg-chili-600"
+                            >
+                              <ChevronRight className="h-3.5 w-3.5" />
+                              Customer collected it
+                            </button>
+                          </>
+                        ) : (
+                          <div className="rounded-xl border border-purple-500/25 bg-purple-500/5 p-3.5">
+                            <label className="mb-1.5 flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-widest text-charcoal-900/55">
+                              <KeyRound className="h-3.5 w-3.5" />
+                              Pickup code from customer
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={4}
+                              value={otpInput}
+                              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                              placeholder="4-digit code"
+                              className="w-full rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 font-mono text-[15px] tracking-[0.3em] text-charcoal-900 focus:border-purple-500 focus:outline-none"
+                            />
+
+                            {order.paymentMethod === 'cod' && (
+                              <label className="mt-3 flex items-center gap-2 font-body text-[12.5px] text-charcoal-900/70">
+                                <input
+                                  type="checkbox"
+                                  checked={cashConfirmed}
+                                  onChange={(e) => setCashConfirmed(e.target.checked)}
+                                  className="h-4 w-4 rounded border-charcoal-900/25"
+                                />
+                                <Banknote className="h-3.5 w-3.5 text-gold-600" />
+                                I've collected {formatCurrency(order.total)} cash from the customer
+                              </label>
+                            )}
+
+                            {completeError && <p className="mt-2 font-body text-[12px] text-chili-600">{completeError}</p>}
+
+                            <div className="mt-3 flex gap-2">
+                              <button
+                                onClick={() => handleConfirmPickup(order)}
+                                disabled={updatingId === order.id || otpInput.length !== 4 || (order.paymentMethod === 'cod' && !cashConfirmed)}
+                                className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-chili-500 px-4 py-2 font-body text-[13px] font-semibold text-white shadow-sm transition hover:bg-chili-600 disabled:opacity-50"
+                              >
+                                {updatingId === order.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                                Confirm picked up
+                              </button>
+                              <button
+                                onClick={() => { setConfirmingId(null); setCompleteError(null) }}
+                                disabled={updatingId === order.id}
+                                className="rounded-full border border-charcoal-900/15 bg-white px-4 py-2 font-body text-[13px] font-semibold text-charcoal-900/70 transition hover:bg-cream-50 disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     {isActiveStatus(order.status) && (

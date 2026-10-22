@@ -1,11 +1,34 @@
 import { useState, useEffect, useMemo } from 'react'
-import { Check, Clock, MapPin, PackageCheck, RotateCcw, Truck, X, Bike, Phone, KeyRound } from 'lucide-react'
-import { ORDER_STATUS_LABELS, estimateEtaMinutes, haversineKm, type Order, type OrderStatus } from '../lib/orderService'
+import { Check, Clock, MapPin, PackageCheck, RotateCcw, Truck, X, Bike, Phone, KeyRound, Store, Trash2, Star, AlertTriangle } from 'lucide-react'
+import {
+  ORDER_STATUS_LABELS,
+  estimateEtaMinutes,
+  customerTrackingSteps,
+  customerHandoffCode,
+  deleteOrder,
+  cancelOrderByCustomer,
+  canCustomerCancel,
+  cancelSecondsLeft,
+  refundMessageFor,
+  submitReview,
+  submitIssue,
+  canReportIssue,
+  subscribeToCustomerIssues,
+  ISSUE_TYPE_LABELS,
+  ISSUE_STATUS_LABELS,
+  subscribeToCustomerReviews,
+  type IssueType,
+  type Order,
+  type OrderStatus,
+  type OrderIssue,
+  type Review,
+} from '../lib/orderService'
 import { fetchDishesByCook, type Dish } from '../lib/dishService'
 import { fetchUserProfile } from '../lib/authService'
 import type { UserProfile } from '../types'
 import type { CartLine } from './OrderingPage'
-import DeliveryMap, { type MapPoint } from './DeliveryMap'
+import ReviewPhotoPicker from './ReviewPhotoPicker'
+import ReportPhotoPicker from './ReportPhotoPicker'
 
 interface OrderHistoryPanelProps {
   orders: Order[]
@@ -52,26 +75,9 @@ const STATUS_STYLES: Record<string, string> = {
   cancelled: 'bg-charcoal-900/5 text-charcoal-900/45 border-charcoal-900/10',
 }
 
-// Two parallel tracks — which one applies to a given order depends on its
-// fulfillmentMode, decided server-side once distance is known (see
-// determineFulfillmentMode in orderService.ts). Both are 5 steps long so
-// the same STATUS_INDEX-based progress bar below works for either.
-const DELIVERY_TRACK_STEPS: Array<{ status: OrderStatus; label: string }> = [
-  { status: 'pending', label: 'Order placed' },
-  { status: 'accepted', label: 'Kitchen accepted' },
-  { status: 'preparing', label: 'Preparing' },
-  { status: 'out_for_delivery', label: 'Out for delivery' },
-  { status: 'completed', label: 'Delivered' },
-]
-
-const SELF_PICKUP_TRACK_STEPS: Array<{ status: OrderStatus; label: string }> = [
-  { status: 'pending', label: 'Order placed' },
-  { status: 'accepted', label: 'Kitchen accepted' },
-  { status: 'preparing', label: 'Preparing' },
-  { status: 'ready_for_pickup', label: 'Ready for pickup' },
-  { status: 'completed', label: 'Picked up' },
-]
-
+// The step lists (delivery vs self pickup) live in orderService.ts —
+// see customerTrackingSteps. Both are 5 steps long so the same STATUS_INDEX
+// below works for either.
 const STATUS_INDEX: Partial<Record<OrderStatus, number>> = {
   pending: 0,
   accepted: 1,
@@ -79,6 +85,25 @@ const STATUS_INDEX: Partial<Record<OrderStatus, number>> = {
   out_for_delivery: 3,
   ready_for_pickup: 3,
   completed: 4,
+}
+
+// Self-pickup orders reuse the same status values as delivery ones (the cook
+// may set either 'ready_for_pickup' or 'out_for_delivery'), but they should
+// never *read* like a delivery: "Ready for pickup" / "Picked up".
+function isSelfPickup(order: Order | null | undefined): boolean {
+  return order?.fulfillmentMode === 'self_pickup' || order?.fulfillmentChoice === 'self_pickup'
+}
+
+function getStatusKey(order: Order, status: string): string {
+  return isSelfPickup(order) && status === 'out_for_delivery' ? 'ready_for_pickup' : status
+}
+
+function getStatusLabel(order: Order, status: string): string {
+  if (isSelfPickup(order)) {
+    if (status === 'out_for_delivery' || status === 'ready_for_pickup') return 'Ready for pickup'
+    if (status === 'completed') return 'Picked up'
+  }
+  return ORDER_STATUS_LABELS?.[status as OrderStatus] ?? SAFE_STATUS_LABELS[status] ?? 'Order placed'
 }
 
 function getCartLines(order: Order) {
@@ -89,7 +114,44 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
   const [dishesById, setDishesById] = useState<Record<string, Dish>>({})
   const [kitchensById, setKitchensById] = useState<Record<string, UserProfile>>({})
   const [loadingDetails, setLoadingDetails] = useState(false)
-  const [trackingOrder, setTrackingOrder] = useState<Order | null>(null)
+  const [removingId, setRemovingId] = useState<string | null>(null)
+  // Cancellation (2-minute window). `now` ticks once a second, but only while
+  // at least one order is still inside its window.
+  const [now, setNow] = useState(() => Date.now())
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
+  // Refund / confirmation message shown on the order card after cancelling.
+  const [cancelNotices, setCancelNotices] = useState<Record<string, string>>({})
+  // Store only the id and look the order up in the live `orders` prop, so the
+  // tracking card (status steps, partner pin, ETA) updates in real time
+  // instead of freezing on the snapshot taken when "Track" was tapped.
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null)
+  const [reviewedInSession, setReviewedInSession] = useState<Set<string>>(() => new Set())
+  const [reviewsByOrderId, setReviewsByOrderId] = useState<Record<string, Review>>({})
+  const [reviewsError, setReviewsError] = useState<string | null>(null)
+  const [issuesByOrderId, setIssuesByOrderId] = useState<Record<string, OrderIssue>>({})
+  const [issuesError, setIssuesError] = useState<string | null>(null)
+  const trackingOrder: Order | null = useMemo(
+    () => (trackingOrderId && Array.isArray(orders) ? orders.find((o) => o?.id === trackingOrderId) ?? null : null),
+    [orders, trackingOrderId],
+  )
+
+  useEffect(() => {
+    setReviewsError(null)
+    return subscribeToCustomerReviews(
+      profile.uid,
+      (reviews) => setReviewsByOrderId(Object.fromEntries(reviews.map((review) => [review.orderId, review]))),
+      (error) => setReviewsError(error.message || 'Could not load kitchen replies.'),
+    )
+  }, [profile.uid])
+
+  useEffect(() => {
+    setIssuesError(null)
+    return subscribeToCustomerIssues(
+      profile.uid,
+      (issues) => setIssuesByOrderId(Object.fromEntries(issues.map((issue) => [issue.orderId, issue]))),
+      (error) => setIssuesError(error.message || 'Could not load your reports.'),
+    )
+  }, [profile.uid])
 
   const safeOrders = Array.isArray(orders) ? orders.filter(Boolean) : []
 
@@ -139,6 +201,41 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cookIds.join(',')])
 
+  // Clears an order that never completed (stuck / test orders). Deleting the
+  // shared document removes it from the cook's list too.
+  async function handleRemove(order: Order) {
+    if (!window.confirm("Remove this order? It will also disappear from the kitchen's list.")) return
+    setRemovingId(order.id)
+    if (trackingOrderId === order.id) setTrackingOrderId(null)
+    try {
+      await deleteOrder(order.id)
+    } catch {
+      window.alert("Couldn't remove this order. Please try again.")
+    } finally {
+      setRemovingId(null)
+    }
+  }
+
+  const hasCancellable = Array.isArray(orders) && orders.some((o) => o && canCustomerCancel(o, now))
+  useEffect(() => {
+    if (!hasCancellable) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [hasCancellable])
+
+  async function handleCancel(order: Order) {
+    if (!window.confirm('Cancel this order?')) return
+    setCancellingId(order.id)
+    try {
+      await cancelOrderByCustomer(order.id)
+      setCancelNotices((prev) => ({ ...prev, [order.id]: refundMessageFor(order) }))
+    } catch (err: unknown) {
+      window.alert((err as { message?: string }).message ?? "Couldn't cancel this order. Please try again.")
+    } finally {
+      setCancellingId(null)
+    }
+  }
+
   function handleReorder(order: Order) {
     const kitchen = order?.cookId ? kitchensById[order.cookId] : undefined
     if (!kitchen) return
@@ -172,6 +269,16 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
       {loadingDetails && (
         <p className="mb-3 font-body text-[11.5px] text-charcoal-900/45">Loading order details…</p>
       )}
+      {reviewsError && (
+        <p role="alert" className="mb-3 font-body text-[11.5px] text-chili-600">
+          Kitchen replies could not be loaded. {reviewsError}
+        </p>
+      )}
+      {issuesError && (
+        <p role="alert" className="mb-3 font-body text-[11.5px] text-chili-600">
+          Your support reports could not be loaded. {issuesError}
+        </p>
+      )}
 
       <div className="space-y-3">
         {safeOrders.map((order, orderIndex) => {
@@ -179,9 +286,10 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
           const kitchen = order?.cookId ? kitchensById[order.cookId] : undefined
           const itemCount = lines.reduce((sum, line) => sum + (Number(line?.quantity) || 0), 0)
           const status = typeof order?.status === 'string' ? order.status : 'pending'
-          const statusLabel = ORDER_STATUS_LABELS?.[status as OrderStatus] ?? SAFE_STATUS_LABELS[status] ?? 'Order placed'
+          const statusLabel = getStatusLabel(order, status)
+          const pickup = isSelfPickup(order)
           const canReorder = !!kitchen && lines.some((line) => line?.dishId && dishesById[line.dishId])
-          const isActive = ['pending', 'accepted', 'preparing', 'out_for_delivery'].includes(status)
+          const isActive = ['pending', 'accepted', 'preparing', 'out_for_delivery', 'ready_for_pickup'].includes(status)
           const key = order?.id || `order-${orderIndex}`
 
           return (
@@ -200,7 +308,7 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
                   </p>
                 </div>
 
-                <span className={`shrink-0 rounded-full border px-2.5 py-1 font-mono text-[9px] font-bold uppercase tracking-wider ${STATUS_STYLES[status] ?? STATUS_STYLES.pending}`}>
+                <span className={`shrink-0 rounded-full border px-2.5 py-1 font-mono text-[9px] font-bold uppercase tracking-wider ${STATUS_STYLES[getStatusKey(order, status)] ?? STATUS_STYLES.pending}`}>
                   {statusLabel}
                 </span>
               </div>
@@ -227,37 +335,87 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
                 )}
               </div>
 
-              <div className="mt-3 flex items-end justify-between gap-3 border-t border-charcoal-900/8 pt-3">
-                <div>
-                  <p className="font-body text-[11px] text-charcoal-900/45">
-                    {itemCount} item{itemCount === 1 ? '' : 's'} · {order?.paymentMethod === 'cod' ? 'Cash on delivery' : 'Paid online'}
+              <div className="mt-3 border-t border-charcoal-900/8 pt-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="min-w-0 font-body text-[11.5px] text-charcoal-900/50">
+                    {itemCount} item{itemCount === 1 ? '' : 's'} · {order?.paymentMethod === 'cod' ? (pickup ? 'Pay at pickup' : 'Cash on delivery') : 'Paid online'}
                   </p>
-                  <p className="mt-0.5 font-display text-[17px] font-semibold text-charcoal-900">{formatCurrency(order?.total)}</p>
+                  <p className="shrink-0 font-display text-[18px] font-semibold text-charcoal-900">{formatCurrency(order?.total)}</p>
                 </div>
 
-                <div className="flex shrink-0 gap-2">
-                  {isActive && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {(isActive || (pickup && status === 'completed')) && (
                     <button
                       type="button"
-                      onClick={() => setTrackingOrder(order)}
+                      onClick={() => setTrackingOrderId(order.id)}
                       className="flex items-center gap-1.5 rounded-full border border-charcoal-900/12 bg-cream-50 px-3 py-2 font-body text-[11.5px] font-semibold text-charcoal-900 transition hover:border-gold-500/40"
                     >
-                      <Truck className="h-3.5 w-3.5" />
-                      Track
+                      {pickup ? <Store className="h-3.5 w-3.5" /> : <Truck className="h-3.5 w-3.5" />}
+                      {pickup ? (status === 'completed' ? 'View pickup' : 'Pickup status') : 'Track'}
                     </button>
+                  )}
+                  {canCustomerCancel(order, now) && (
+                    <button
+                      type="button"
+                      onClick={() => handleCancel(order)}
+                      disabled={cancellingId === order.id}
+                      className="flex items-center gap-1.5 rounded-full border border-chili-500/30 bg-white px-3 py-2 font-body text-[11.5px] font-semibold text-chili-600 transition hover:bg-chili-500/5 disabled:opacity-40"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      {cancellingId === order.id ? 'Cancelling…' : `Cancel (${Math.floor(cancelSecondsLeft(order, now) / 60)}:${String(cancelSecondsLeft(order, now) % 60).padStart(2, '0')})`}
+                    </button>
+                  )}
+                  {status !== 'pending' && isActive && (
+                    <p className="basis-full font-body text-[11px] text-charcoal-900/45">
+                      Orders can’t be cancelled after the kitchen accepts them.
+                    </p>
                   )}
                   <button
                     type="button"
                     onClick={() => handleReorder(order)}
                     disabled={!canReorder}
                     title={canReorder ? undefined : 'Items from this order are no longer available'}
-                    className="flex items-center gap-1.5 rounded-full bg-chili-500 px-3 py-2 font-body text-[11.5px] font-semibold text-white transition hover:bg-chili-600 disabled:cursor-not-allowed disabled:opacity-35"
+                    className="ml-auto flex items-center gap-1.5 rounded-full bg-chili-500 px-3.5 py-2 font-body text-[11.5px] font-semibold text-white transition hover:bg-chili-600 disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Reorder
                   </button>
+                  {status !== 'completed' && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemove(order)}
+                      disabled={removingId === order.id}
+                      title="Remove this order"
+                      aria-label="Remove this order"
+                      className="flex items-center justify-center rounded-full border border-charcoal-900/12 bg-white px-2.5 py-2 text-charcoal-900/55 transition hover:border-chili-500/40 hover:text-chili-600 disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {status === 'cancelled' && (
+                <div className="mt-3 rounded-xl border border-charcoal-900/10 bg-cream-50 px-3.5 py-3">
+                  <p className="font-body text-[12px] text-charcoal-900/70">
+                    {cancelNotices[order.id] ?? (order?.cancelledBy === 'customer' ? refundMessageFor(order) : 'This order was cancelled.')}
+                  </p>
+                  {order?.paymentMethod === 'razorpay' && order?.refundStatus === 'processed' && (
+                    <p className="mt-1 font-body text-[11.5px] font-semibold text-green-700">Refund issued to your original payment method.</p>
+                  )}
+                </div>
+              )}
+
+              {status === 'completed' && (
+                <>
+                  <ReviewBox
+                    order={order}
+                    review={reviewsByOrderId[order.id]}
+                    onReviewed={() => setReviewedInSession((previous) => new Set(previous).add(order.id))}
+                  />
+                  <ReportIssueBox order={order} issue={issuesByOrderId[order.id]} />
+                </>
+              )}
             </div>
           )
         })}
@@ -268,26 +426,16 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
         const currentIndex = STATUS_INDEX[status] ?? 0
         const cancelled = status === 'cancelled'
         const kitchen = trackingOrder.cookId ? kitchensById[trackingOrder.cookId] : undefined
-        const trackSteps = trackingOrder.fulfillmentMode === 'self_pickup' ? SELF_PICKUP_TRACK_STEPS : DELIVERY_TRACK_STEPS
+        const pickup = isSelfPickup(trackingOrder)
+        const trackSteps = customerTrackingSteps(trackingOrder)
+        const handoff = customerHandoffCode(trackingOrder)
+        const readyForPickup = pickup && (status === 'ready_for_pickup' || status === 'out_for_delivery')
 
-        // ── Map points + ETA ──
-        // kitchen/customer points come from stored profile coordinates —
-        // static for the life of the order. The partner's point is live
-        // (see updateLiveDeliveryLocation in orderService.ts, written from
-        // DeliveryOrders.tsx) and only exists once they've shared a
-        // position at least once.
-        const kitchenPoint: MapPoint | null =
-          kitchen?.kitchenLat != null && kitchen?.kitchenLng != null
-            ? { lat: kitchen.kitchenLat, lng: kitchen.kitchenLng }
-            : null
-        const customerPoint: MapPoint | null =
-          profile.savedLat != null && profile.savedLng != null
-            ? { lat: profile.savedLat, lng: profile.savedLng }
-            : null
-        const partnerPoint: MapPoint | null =
-          trackingOrder.deliveryPartnerLat != null && trackingOrder.deliveryPartnerLng != null
-            ? { lat: trackingOrder.deliveryPartnerLat, lng: trackingOrder.deliveryPartnerLng }
-            : null
+        const pickupLocation =
+          trackingOrder.kitchenLocation ||
+          kitchen?.kitchenLocation ||
+          ''
+        const customerAddress = pickup ? pickupLocation : trackingOrder.deliveryAddress
 
         // Prefer the partner's actual live distance to the customer; fall
         // back to the kitchen→customer distance computed at order time
@@ -295,22 +443,18 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
         // live position yet. Either way this is a straight-line estimate,
         // not routed — see estimateEtaMinutes for the caveat.
         const etaDistanceKm =
-          partnerPoint && customerPoint
-            ? haversineKm(partnerPoint.lat, partnerPoint.lng, customerPoint.lat, customerPoint.lng)
-            : trackingOrder.distanceKm
+          trackingOrder.distanceKm
         const showEta =
           trackingOrder.fulfillmentMode === 'delivery' && status === 'out_for_delivery' && etaDistanceKm != null
-        const showMap = trackingOrder.fulfillmentMode !== null && (kitchenPoint || customerPoint || partnerPoint)
-
         return (
           <div className="fixed inset-0 z-[70] flex items-end justify-center bg-ink-950/45 p-4 sm:items-center">
             <div className="w-full max-w-sm rounded-3xl bg-cream-50 p-5 shadow-2xl">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <p className="font-mono text-[10px] uppercase tracking-widest text-gold-700">Track order</p>
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-gold-700">{pickup ? 'Track pickup' : 'Track order'}</p>
                   <h3 className="mt-1 font-display text-xl font-semibold text-charcoal-900">{kitchen?.name ?? 'Your order'}</h3>
                 </div>
-                <button type="button" onClick={() => setTrackingOrder(null)} className="rounded-full p-2 text-charcoal-900/55 hover:bg-charcoal-900/5">
+                <button type="button" onClick={() => setTrackingOrderId(null)} className="rounded-full p-2 text-charcoal-900/55 hover:bg-charcoal-900/5">
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -325,7 +469,7 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
                     const done = index <= currentIndex
                     const current = index === currentIndex && status !== 'completed'
                     return (
-                      <div key={step.status} className="flex gap-3">
+                      <div key={step.key} className="flex gap-3">
                         <div className="flex flex-col items-center">
                           <div className={`flex h-7 w-7 items-center justify-center rounded-full border ${done ? 'border-chili-500 bg-chili-500 text-white' : 'border-charcoal-900/15 bg-white text-charcoal-900/25'}`}>
                             {done ? <Check className="h-4 w-4" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
@@ -334,7 +478,11 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
                         </div>
                         <div className="pt-1">
                           <p className={`font-body text-[13px] ${done ? 'font-semibold text-charcoal-900' : 'text-charcoal-900/40'}`}>{step.label}</p>
-                          {current && <p className="mt-0.5 font-body text-[11px] text-chili-500">Current status</p>}
+                          {current && (
+                            <p className="mt-0.5 font-body text-[11px] text-chili-500">
+                              {step.description}
+                            </p>
+                          )}
                         </div>
                       </div>
                     )
@@ -342,20 +490,72 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
                 </div>
               )}
 
-              {showMap && (
-                <div className="mt-5">
-                  <DeliveryMap kitchen={kitchenPoint} customer={customerPoint} partner={partnerPoint} />
-                  {showEta && etaDistanceKm != null && (
-                    <p className="mt-2 flex items-center justify-center gap-1.5 font-body text-[12.5px] font-semibold text-charcoal-900/70">
-                      <Clock className="h-3.5 w-3.5 text-chili-500" />
-                      Arriving in ~{estimateEtaMinutes(etaDistanceKm)} min
-                      {!partnerPoint && ' (estimate)'}
-                    </p>
-                  )}
+              {readyForPickup && !cancelled && (
+                <div className="mt-5 rounded-xl border border-purple-500/20 bg-purple-500/5 px-3.5 py-3">
+                  <p className="flex items-center gap-1.5 font-body text-[13px] font-semibold text-purple-700">
+                    <Store className="h-4 w-4" />
+                    Your order is ready!
+                  </p>
+                  <p className="mt-1 font-body text-[12px] text-charcoal-900/65">
+                    Collect it from {kitchen?.kitchenName || kitchen?.name || 'the kitchen'}
+                    {pickupLocation ? ` — ${pickupLocation}` : ''}.
+                  </p>
                 </div>
               )}
 
-              {trackingOrder.deliveryPartnerName && (
+              {pickup && !cancelled && status === 'completed' && (
+                <p className="mt-4 flex items-center gap-1.5 font-body text-[12.5px] font-semibold text-green-700">
+                  <Check className="h-4 w-4" />
+                  You collected this order. Enjoy your meal!
+                </p>
+              )}
+
+              {!readyForPickup && pickup && !cancelled && status !== 'completed' && (
+                <p className="mt-4 font-body text-[12px] text-charcoal-900/55">
+                  Self pickup — your 4-digit pickup code will appear here once your order is ready to collect.
+                </p>
+              )}
+
+              {/* Self pickup: appears only once the cook marks the order ready
+                  (markReadyForPickup generates it) and is cleared the moment
+                  the cook verifies it (completePickupOrder). Delivery: appears
+                  once a partner accepts and is cleared by completeDeliveryOrder.
+                  Either way it disappears on its own once the order is done. */}
+              {handoff && !cancelled && (
+                <div className="mt-3 rounded-xl border border-dashed border-gold-500/40 bg-gold-50/50 px-3.5 py-3 text-center">
+                  <p className="flex items-center justify-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-gold-700">
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {handoff.kind === 'pickup' ? 'Your pickup code' : 'Your delivery code'}
+                  </p>
+                  <p className="mt-1 font-mono text-[26px] font-bold tracking-[0.4em] text-charcoal-900">
+                    {handoff.code}
+                  </p>
+                  <p className="mt-1 font-body text-[11.5px] text-charcoal-900/50">
+                    {handoff.kind === 'pickup'
+                      ? 'Show this code to the kitchen when you collect your order'
+                      : 'Share this with your delivery partner when they arrive'}
+                  </p>
+                </div>
+              )}
+
+              {customerAddress && (
+                <div className="mt-5 rounded-xl border border-charcoal-900/10 bg-white px-3.5 py-3">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-charcoal-900/45">
+                    {pickup ? 'Pickup address' : 'Delivery address'}
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap font-body text-[12.5px] text-charcoal-900/80">{customerAddress}</p>
+                </div>
+              )}
+              {showEta && etaDistanceKm != null && (
+                <div className="mt-2">
+                  <p className="mt-2 flex items-center justify-center gap-1.5 font-body text-[12.5px] font-semibold text-charcoal-900/70">
+                    <Clock className="h-3.5 w-3.5 text-chili-500" />
+                    Arriving in ~{trackingOrder.etaMinutes != null ? Math.max(1, trackingOrder.etaMinutes) : estimateEtaMinutes(etaDistanceKm)} min (estimate)
+                  </p>
+                </div>
+              )}
+
+              {!pickup && trackingOrder.deliveryPartnerName && (
                 <div className="mt-5 flex items-center gap-2 rounded-xl border border-blue-500/15 bg-blue-500/5 px-3 py-2.5">
                   <Bike className="h-4 w-4 shrink-0 text-blue-600" />
                   <div className="min-w-0">
@@ -369,29 +569,214 @@ export default function OrderHistoryPanel({ orders, onReorder, profile }: OrderH
                   </div>
                 </div>
               )}
-
-              {/* Only exists once a partner has accepted (see acceptDeliveryOffer
-                  in orderService.ts) and gets cleared the moment it's used
-                  (see completeDeliveryOrder) — so this naturally disappears
-                  once the order is delivered. */}
-              {trackingOrder.deliveryOtp && (
-                <div className="mt-3 rounded-xl border border-dashed border-gold-500/40 bg-gold-50/50 px-3.5 py-3 text-center">
-                  <p className="flex items-center justify-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-gold-700">
-                    <KeyRound className="h-3.5 w-3.5" />
-                    Your delivery code
-                  </p>
-                  <p className="mt-1 font-mono text-[26px] font-bold tracking-[0.4em] text-charcoal-900">
-                    {trackingOrder.deliveryOtp}
-                  </p>
-                  <p className="mt-1 font-body text-[11.5px] text-charcoal-900/50">
-                    Share this with your delivery partner when they arrive
-                  </p>
-                </div>
-              )}
             </div>
           </div>
         )
       })()}
     </>
+  )
+}
+
+// ── Review box (shown on completed orders) ───────────────────────────────────
+// Submitting writes reviews/{orderId} and updates the cook's rating — see
+// submitReview in orderService.ts.
+function ReviewBox({ order, review, onReviewed }: { order: Order; review?: Review; onReviewed: () => void }) {
+  const [stars, setStars] = useState(0)
+  const [hover, setHover] = useState(0)
+  const [comment, setComment] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [justReviewed, setJustReviewed] = useState<number | null>(null)
+  const [photos, setPhotos] = useState<string[]>([])
+
+  const reviewedRating = order.reviewed ? order.reviewRating ?? null : justReviewed
+  if (order.reviewed || justReviewed != null) {
+    return (
+      <div className="mt-3 rounded-xl border border-gold-500/25 bg-gold-50/50 px-3.5 py-2.5">
+        <div className="flex items-center gap-1.5">
+          <p className="font-body text-[12px] text-charcoal-900/70">Thanks for your review!</p>
+          {reviewedRating != null && (
+            <span className="ml-auto flex items-center gap-0.5 font-body text-[12px] font-semibold text-gold-700">
+              {reviewedRating} <Star className="h-3.5 w-3.5 fill-current" />
+            </span>
+          )}
+        </div>
+        {review?.cookReply && (
+          <div className="mt-2 border-t border-gold-500/20 pt-2">
+            <p className="font-body text-[11px] font-semibold text-charcoal-900/55">Kitchen reply</p>
+            <p className="mt-0.5 whitespace-pre-wrap font-body text-[12px] text-charcoal-900/75">{review.cookReply}</p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  async function handleSubmit() {
+    if (stars < 1) {
+      setError('Tap the stars to choose a rating.')
+      return
+    }
+    setError(null)
+    setSaving(true)
+    try {
+      await submitReview(order, stars, comment, photos)
+      setJustReviewed(stars)
+      onReviewed()
+    } catch (err: unknown) {
+      setError((err as { message?: string }).message ?? "Couldn't submit your review. Please try again.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-xl border border-charcoal-900/10 bg-cream-50 px-3.5 py-3">
+      <p className="font-body text-[12px] font-semibold text-charcoal-900">How was your order?</p>
+      <div className="mt-1.5 flex gap-1" onMouseLeave={() => setHover(0)}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            aria-label={`${n} star${n === 1 ? '' : 's'}`}
+            onMouseEnter={() => setHover(n)}
+            onClick={() => setStars(n)}
+            className="p-0.5"
+          >
+            <Star className={`h-6 w-6 ${n <= (hover || stars) ? 'fill-gold-500 text-gold-500' : 'text-charcoal-900/25'}`} />
+          </button>
+        ))}
+      </div>
+      <textarea
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        maxLength={500}
+        rows={2}
+        placeholder="Tell others about the food (optional)"
+        className="mt-2 w-full resize-none rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 font-body text-[12.5px] text-charcoal-900 outline-none focus:border-gold-500/50"
+      />
+      <div className="mt-2.5">
+        <ReviewPhotoPicker urls={photos} onChange={setPhotos} disabled={saving} />
+      </div>
+      {error && <p className="mt-1.5 font-body text-[11.5px] text-chili-600">{error}</p>}
+      <button
+        type="button"
+        onClick={handleSubmit}
+        disabled={saving}
+        className="mt-2 rounded-full bg-chili-500 px-4 py-2 font-body text-[11.5px] font-semibold text-white transition hover:bg-chili-600 disabled:opacity-40"
+      >
+        {saving ? 'Submitting…' : 'Submit review'}
+      </button>
+    </div>
+  )
+}
+
+// ── Report a problem (shown on completed orders) ─────────────────────────────
+// Separate from the review: this is how a customer asks for a refund when the
+// food was spoilt / wrong / missing. Writes issues/{orderId}
+// (see submitIssue in orderService.ts). KANA support handles
+// reports in the Admin dashboard. Allowed for ISSUE_WINDOW_HOURS after ordering.
+function ReportIssueBox({ order, issue }: { order: Order; issue?: OrderIssue }) {
+  const [open, setOpen] = useState(false)
+  const [type, setType] = useState<IssueType>('spoilt')
+  const [description, setDescription] = useState('')
+  const [photos, setPhotos] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [sent, setSent] = useState(false)
+
+  // Already reported: show the status and KANA support's reply.
+  if (issue || sent) {
+    const status = issue?.status ?? 'open'
+    return (
+      <div className="mt-3 rounded-xl border border-charcoal-900/10 bg-white px-3.5 py-2.5">
+        <p className="font-body text-[12px] font-semibold text-charcoal-900">{ISSUE_STATUS_LABELS[status]}</p>
+        {status === 'open' && <p className="mt-1 font-body text-[12px] text-charcoal-900/70">KANA support will review your report and contact you.</p>}
+        {issue?.adminResponse && (
+          <p className="mt-1 font-body text-[12px] text-charcoal-900/70">KANA support: {issue.adminResponse}</p>
+        )}
+        {status === 'refund_approved' && (
+          <p className="mt-1 font-body text-[11.5px] text-charcoal-900/55">
+            {order.paymentMethod === 'razorpay'
+              ? 'The amount goes back to your original payment method in 2–5 working days.'
+              : 'Please share your payment details with KANA support. Your refund will be completed within 2–3 working days.'}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  if (issue || !canReportIssue(order)) return null
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-2 flex items-center gap-1.5 font-body text-[12px] font-semibold text-chili-600 hover:text-chili-500"
+      >
+        <AlertTriangle className="h-3.5 w-3.5" /> Something wrong with this order? Report a problem
+      </button>
+    )
+  }
+
+  async function handleSubmit() {
+    setError(null)
+    setSaving(true)
+    try {
+      await submitIssue(order, type, description, photos)
+      setSent(true)
+    } catch (err) {
+      setError((err as Error).message || "Couldn't send your report. Please try again.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-xl border border-chili-500/25 bg-white px-3.5 py-3">
+      <p className="font-body text-[12px] font-semibold text-charcoal-900">What went wrong?</p>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {(Object.keys(ISSUE_TYPE_LABELS) as IssueType[]).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setType(t)}
+            className={`rounded-full border px-3 py-1 font-body text-[11.5px] ${
+              type === t ? 'border-chili-500 bg-chili-500/10 text-chili-600' : 'border-charcoal-900/15 text-charcoal-900/70'
+            }`}
+          >
+            {ISSUE_TYPE_LABELS[t]}
+          </button>
+        ))}
+      </div>
+      <textarea
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        maxLength={1000}
+        rows={3}
+        placeholder="Tell KANA support what happened"
+        className="mt-2 w-full resize-none rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 font-body text-[12.5px] text-charcoal-900 outline-none focus:border-chili-500/40"
+      />
+      <div className="mt-2.5">
+        <ReportPhotoPicker urls={photos} onChange={setPhotos} disabled={saving} max={4} />
+      </div>
+      {type === 'spoilt' && photos.length === 0 && (
+        <p className="mt-1 font-body text-[11px] text-charcoal-900/50">A photo is required for spoilt food.</p>
+      )}
+      {error && <p className="mt-1.5 font-body text-[11.5px] text-chili-600">{error}</p>}
+      <div className="mt-2 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={handleSubmit}
+          disabled={saving}
+          className="rounded-full bg-chili-500 px-4 py-2 font-body text-[11.5px] font-semibold text-white transition hover:bg-chili-600 disabled:opacity-40"
+        >
+          {saving ? 'Sending…' : 'Send report'}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="font-body text-[11.5px] text-charcoal-900/50 hover:text-charcoal-900">
+          Cancel
+        </button>
+      </div>
+    </div>
   )
 }

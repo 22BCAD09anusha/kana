@@ -8,7 +8,9 @@ import {
   completeDeliveryOrder,
   updateLiveDeliveryLocation,
   acceptDeliveryOffer,
+  getOrderPoints,
   fetchOrderById,
+  subscribeToOrder,
   isActiveStatus,
   ORDER_STATUS_LABELS,
   type Order,
@@ -16,7 +18,20 @@ import {
   type AppNotification,
 } from '../lib/orderService'
 import { fetchUserProfile } from '../lib/authService'
+import { haversineKm } from '../lib/distance'
+import { fetchRoute, buildSimulation, tripEtaMinutes, type DeliveryPhase, type LatLng } from '../lib/trip'
 import type { UserProfile } from '../types'
+
+// While developing there's one laptop and no moving scooter, so in the Vite
+// dev server the partner's position is SIMULATED along the real road route
+// (partner's saved location → kitchen → customer) and written to the order
+// exactly like real GPS would be. In a production build, or with
+// VITE_SIMULATE_PARTNER=false, the device's real GPS is used instead.
+const SIMULATE_PARTNER_MOVEMENT = import.meta.env.DEV && import.meta.env.VITE_SIMULATE_PARTNER !== 'false'
+// 20 → a 40-minute trip plays out in ~2 minutes. The ETA shown to the
+// customer counts down with the scooter, not with the wall clock.
+const SIM_SPEEDUP = 20
+const SIM_TICK_MS = 3000
 
 interface DeliveryOrdersProps {
   profile: UserProfile
@@ -112,6 +127,28 @@ export default function DeliveryOrders({ profile }: DeliveryOrdersProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offers.map((o) => o.notification.id).join(',')])
 
+  // Live-hide offers: watch each offered order. As soon as ANOTHER partner
+  // accepts it (or it's cancelled / turns out to be self-pickup) it
+  // disappears from this partner's list. A decline only marks THIS
+  // partner's own notification read, so other partners still see the offer.
+  const offerOrderIds = offers.map((o) => o.notification.orderId).join(',')
+  useEffect(() => {
+    const ids = Array.from(new Set(offers.map((o) => o.notification.orderId)))
+    const unsubs = ids.map((orderId) =>
+      subscribeToOrder(orderId, (order) => {
+        const taken = !!order?.deliveryPartnerId && order.deliveryPartnerId !== profile.uid
+        const gone = !order || !isActiveStatus(order.status) || order.fulfillmentMode === 'self_pickup'
+        if (!taken && !gone) return
+        setOffers((prev) => {
+          prev.filter((o) => o.notification.orderId === orderId).forEach((o) => markNotificationRead(o.notification.id).catch(() => {}))
+          return prev.filter((o) => o.notification.orderId !== orderId)
+        })
+      }),
+    )
+    return () => unsubs.forEach((u) => u())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offerOrderIds, profile.uid])
+
   async function handleAcceptOffer(offer: PendingOffer) {
     setRespondingId(offer.notification.id)
     setOfferError(null)
@@ -120,6 +157,8 @@ export default function DeliveryOrders({ profile }: DeliveryOrdersProps) {
         uid: profile.uid,
         name: profile.name,
         phone: profile.phone,
+        lat: profile.deliveryLat,
+        lng: profile.deliveryLng,
       })
       await markNotificationRead(offer.notification.id).catch(() => {})
       // subscribeToDeliveryOrders below will pick up the now-assigned order
@@ -158,37 +197,120 @@ export default function DeliveryOrders({ profile }: DeliveryOrdersProps) {
   }, [profile.uid])
 
   // ── Live location sharing — only while something is actually out for
-  // delivery, and only ever this partner's own device position. Powers the
-  // "where's my delivery" map on the customer's tracking screen (see
-  // DeliveryMap in OrderHistoryPanel.tsx). watchPosition can fire many times
-  // a minute; lastSentAtRef throttles the actual Firestore writes so this
-  // doesn't hammer the database or the partner's battery/data.
+  // delivery, and only ever this partner's own device position. The customer
+  // sees their saved text address; these updates support delivery-phase and
+  // ETA calculations. watchPosition can fire many times a minute, so
+  // lastSentAtRef throttles writes to preserve database and device resources.
   const lastSentAtRef = useRef<Record<string, number>>({})
   const activeDeliveryIds = useMemo(
     () => orders.filter((o) => o.status === 'out_for_delivery').map((o) => o.id).join(','),
     [orders],
   )
 
+  const ordersRef = useRef(orders)
+  ordersRef.current = orders
+
+  // ── Simulated movement (dev) ──
   useEffect(() => {
+    if (!SIMULATE_PARTNER_MOVEMENT) return
+    const ids = activeDeliveryIds ? activeDeliveryIds.split(',') : []
+    if (ids.length === 0) return
+
+    let cancelled = false
+    const timers: ReturnType<typeof setInterval>[] = []
+
+    ids.forEach(async (orderId) => {
+      const order = ordersRef.current.find((o) => o.id === orderId)
+      if (!order) return
+      const { kitchen, customer } = await getOrderPoints(order)
+      if (cancelled || !customer) return
+
+      // Resume from wherever the scooter already is (page reload mid-trip),
+      // else from the partner's saved location, else from the kitchen.
+      const start: LatLng | null =
+        order.deliveryPartnerLat != null && order.deliveryPartnerLng != null
+          ? { lat: order.deliveryPartnerLat, lng: order.deliveryPartnerLng }
+          : profile.deliveryLat != null && profile.deliveryLng != null
+            ? { lat: profile.deliveryLat, lng: profile.deliveryLng }
+            : kitchen
+      if (!start || order.deliveryPhase === 'arrived') return
+
+      const goingToKitchen = !!kitchen && order.deliveryPhase !== 'to_customer'
+      const legToKitchen = goingToKitchen ? await fetchRoute(start, kitchen!) : []
+      const legToCustomer = await fetchRoute(goingToKitchen ? kitchen! : start, customer)
+      if (cancelled) return
+
+      const path = [...legToKitchen, ...legToCustomer]
+      const kitchenIdx = goingToKitchen ? legToKitchen.length - 1 : -1
+      // Real-time minutes for this route, played back SIM_SPEEDUP× faster.
+      const routeKm = path.reduce((km, p, i) => (i === 0 ? 0 : km + haversineKm(path[i - 1].lat, path[i - 1].lng, p.lat, p.lng)), 0)
+      const realSeconds = (routeKm / 25) * 3600
+      const steps = Math.max(8, Math.ceil(realSeconds / SIM_SPEEDUP / (SIM_TICK_MS / 1000)))
+      const sim = buildSimulation(path, kitchenIdx, steps)
+
+      let i = 0
+      const timer = setInterval(() => {
+        const step = sim[i++]
+        if (!step || cancelled) {
+          clearInterval(timer)
+          return
+        }
+        updateLiveDeliveryLocation(orderId, step.point.lat, step.point.lng, {
+          deliveryPhase: step.phase,
+          etaMinutes: step.etaMinutes,
+        }).catch(() => {})
+        if (step.phase === 'arrived') clearInterval(timer)
+      }, SIM_TICK_MS)
+      timers.push(timer)
+    })
+
+    return () => {
+      cancelled = true
+      timers.forEach(clearInterval)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDeliveryIds])
+
+  // ── Real GPS (production) ──
+  useEffect(() => {
+    if (SIMULATE_PARTNER_MOVEMENT) return
     const ids = activeDeliveryIds ? activeDeliveryIds.split(',') : []
     if (ids.length === 0 || !('geolocation' in navigator)) return
 
     const LOCATION_UPDATE_INTERVAL_MS = 15000
+    const points: Record<string, { kitchen: LatLng | null; customer: LatLng | null }> = {}
+    const phases: Record<string, DeliveryPhase> = {}
+    ids.forEach((id) => {
+      const o = ordersRef.current.find((x) => x.id === id)
+      if (!o) return
+      phases[id] = o.deliveryPhase ?? 'to_kitchen'
+      getOrderPoints(o).then((p) => { points[id] = p }).catch(() => {})
+    })
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const now = Date.now()
+        const here = { lat: pos.coords.latitude, lng: pos.coords.longitude }
         ids.forEach((orderId) => {
           const lastSentAt = lastSentAtRef.current[orderId] ?? 0
           if (now - lastSentAt < LOCATION_UPDATE_INTERVAL_MS) return
           lastSentAtRef.current[orderId] = now
-          updateLiveDeliveryLocation(orderId, pos.coords.latitude, pos.coords.longitude).catch(() => {})
+
+          const pt = points[orderId]
+          let phase: DeliveryPhase = phases[orderId] ?? 'to_kitchen'
+          if (pt?.kitchen && phase === 'to_kitchen' && haversineKm(here.lat, here.lng, pt.kitchen.lat, pt.kitchen.lng) < 0.15) phase = 'to_customer'
+          if (pt?.customer && haversineKm(here.lat, here.lng, pt.customer.lat, pt.customer.lng) < 0.1) phase = 'arrived'
+          phases[orderId] = phase
+
+          updateLiveDeliveryLocation(orderId, here.lat, here.lng, {
+            deliveryPhase: phase,
+            etaMinutes: tripEtaMinutes({ partner: here, kitchen: pt?.kitchen ?? null, customer: pt?.customer ?? null, phase }),
+          }).catch(() => {})
         })
       },
       () => {
-        // Permission denied, or location unavailable — the customer's map
-        // just won't show a live partner position; nothing else here
-        // depends on this succeeding.
+        // Permission denied / unavailable — the customer's map just won't
+        // show a live partner position.
       },
       { enableHighAccuracy: true, maximumAge: 10000 },
     )

@@ -7,10 +7,26 @@
 // endpoints. Nothing in this file should ever import razorpay's Node SDK
 // or reference a key_secret directly.
 
+import { auth } from './firebase'
+
+async function authenticatedHeaders(): Promise<Record<string, string>> {
+  const user = auth.currentUser
+  if (!user) throw new Error('Sign in with an active customer account to place an order.')
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${await user.getIdToken()}`,
+  }
+}
+
 export interface CartLineInput {
   dishId: string
   quantity: number
 }
+
+// What the customer picked at checkout. This MUST be saved on the order
+// document — the cook screen and the tracking screen both read it to decide
+// whether to show the delivery flow or the self-pickup flow.
+export type FulfillmentChoice = 'delivery' | 'self_pickup'
 
 export interface PlacedOrder {
   orderId: string
@@ -39,6 +55,7 @@ interface CreateOrderInput {
   customerId: string
   deliveryAddress: string
   instructions: string
+  fulfillmentChoice: FulfillmentChoice // backend must persist this on the order doc
 }
 
 interface RazorpayOrder {
@@ -61,7 +78,7 @@ const BACKEND_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 export async function createRazorpayOrder(input: CreateOrderInput): Promise<RazorpayOrder> {
   const res = await fetch(`${BACKEND_URL}/api/orders/razorpay`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authenticatedHeaders(),
     body: JSON.stringify(input),
   })
   if (!res.ok) {
@@ -113,7 +130,7 @@ export async function openRazorpayCheckout({
           // then triggers the cook-notification step (see notificationService).
           const verifyRes = await fetch(`${BACKEND_URL}/api/orders/razorpay/verify`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: await authenticatedHeaders(),
             body: JSON.stringify({
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
@@ -156,6 +173,7 @@ interface PlaceCodOrderInput {
   deliveryAddress: string
   instructions: string
   totalAmount: number
+  fulfillmentChoice: FulfillmentChoice // backend must persist this on the order doc
 }
 
 // COD skips Razorpay entirely — just creates the order directly, marked
@@ -164,7 +182,7 @@ interface PlaceCodOrderInput {
 export async function placeCodOrder(input: PlaceCodOrderInput): Promise<PlacedOrder> {
   const res = await fetch(`${BACKEND_URL}/api/orders/cod`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authenticatedHeaders(),
     body: JSON.stringify(input),
   })
   if (!res.ok) {

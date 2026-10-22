@@ -17,11 +17,14 @@ import {
   Tag,
   Check,
   AlertCircle,
+  Bike,
+  Store,
 } from 'lucide-react'
 import type { UserProfile } from '../types'
 import type { Dish } from '../lib/dishService'
 import { createRazorpayOrder, openRazorpayCheckout, placeCodOrder, type PlacedOrder } from '../lib/paymentService'
 import { updateCustomerLocation } from '../lib/authService'
+import { setOrderFulfillmentChoice } from '../lib/orderService'
 import {
   type AddressDraft,
   draftFromSavedLocation,
@@ -58,6 +61,10 @@ interface OrderingPageProps {
 // pricing config/backend once that exists; these are placeholders.
 const DELIVERY_FEE = 25
 const PLATFORM_FEE = 6
+
+// The customer chooses at checkout. 'self_pickup' = they collect from the
+// kitchen: no delivery fee and no delivery partner is ever notified.
+type FulfillmentChoice = 'delivery' | 'self_pickup'
 const GST_RATE = 0.05 // 5% — food delivery GST slab; confirm with your finance/tax setup
 
 type PaymentMethod = 'razorpay' | 'cod'
@@ -113,6 +120,7 @@ export default function OrderingPage({
   onCustomerUpdate,
 }: OrderingPageProps) {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('razorpay')
+  const [fulfillment, setFulfillment] = useState<FulfillmentChoice>('delivery')
   const [isPlacingOrder, setIsPlacingOrder] = useState(false)
   const [orderError, setOrderError] = useState<string | null>(null)
   const [paymentFailed, setPaymentFailed] = useState(false)
@@ -133,7 +141,8 @@ export default function OrderingPage({
   )
   const discount = appliedCoupon ? appliedCoupon.computeDiscount(subtotal) : 0
   const gst = useMemo(() => Math.round((subtotal - discount) * GST_RATE), [subtotal, discount])
-  const total = Math.max(0, subtotal - discount) + DELIVERY_FEE + PLATFORM_FEE + gst
+  const deliveryFee = fulfillment === 'self_pickup' ? 0 : DELIVERY_FEE
+  const total = Math.max(0, subtotal - discount) + deliveryFee + PLATFORM_FEE + gst
   const itemCount = cart.reduce((sum, line) => sum + line.quantity, 0)
 
   const deliveryAddress = isEditingAddress || !isAddressComplete(addressDraft) ? null : formatAddress(addressDraft)
@@ -197,6 +206,7 @@ export default function OrderingPage({
           customerId: customer.uid,
           deliveryAddress,
           instructions,
+          fulfillmentChoice: fulfillment,
         })
 
         // 2. Open Razorpay's checkout modal with that order id. On success,
@@ -211,6 +221,7 @@ export default function OrderingPage({
           themeColor: '#e05a2b', // chili-500
         })
 
+        setOrderFulfillmentChoice(result.orderId, fulfillment).catch(() => {})
         setPlacedOrder(result)
         onOrderPlaced(result)
       } else {
@@ -221,7 +232,9 @@ export default function OrderingPage({
           deliveryAddress,
           instructions,
           totalAmount: total,
+          fulfillmentChoice: fulfillment,
         })
+        setOrderFulfillmentChoice(result.orderId, fulfillment).catch(() => {})
         setPlacedOrder(result)
         onOrderPlaced(result)
       }
@@ -261,6 +274,28 @@ export default function OrderingPage({
           <p className="mt-2 font-body text-[14px] text-charcoal-900/60">
             {kitchen.kitchenName || kitchen.name} has been notified and will start preparing your order.
           </p>
+          {fulfillment === 'self_pickup' && (
+            <div className="mt-5 rounded-xl bg-chili-500/5 p-4 text-left ring-1 ring-chili-500/15">
+              <div className="mb-2.5 flex items-center gap-2">
+                <Store className="h-4 w-4 text-chili-500" />
+                <p className="font-display text-[14px] font-semibold text-charcoal-900">Self pickup</p>
+              </div>
+              <ol className="space-y-2 font-body text-[12.5px] text-charcoal-900/70">
+                <li className="flex gap-2">
+                  <span className="font-mono font-semibold text-chili-500">1</span>
+                  Track your order — we'll tell you when it's ready.
+                </li>
+                <li className="flex gap-2">
+                  <span className="font-mono font-semibold text-chili-500">2</span>
+                  A 4-digit pickup code appears on your order screen once it's ready.
+                </li>
+                <li className="flex gap-2">
+                  <span className="font-mono font-semibold text-chili-500">3</span>
+                  Go to {kitchen.kitchenName || kitchen.kitchenLocation || 'the kitchen'} and show the code to collect your food.
+                </li>
+              </ol>
+            </div>
+          )}
           <div className="mt-6 rounded-xl bg-cream-100 p-4 text-left">
             <div className="flex items-center justify-between font-body text-[13px]">
               <span className="text-charcoal-900/50">Order ID</span>
@@ -269,7 +304,11 @@ export default function OrderingPage({
             <div className="mt-1.5 flex items-center justify-between font-body text-[13px]">
               <span className="text-charcoal-900/50">Payment</span>
               <span className="font-semibold text-charcoal-900">
-                {paymentMethod === 'razorpay' ? 'Paid online' : 'Cash on delivery'}
+                {paymentMethod === 'razorpay'
+                  ? 'Paid online'
+                  : fulfillment === 'self_pickup'
+                    ? 'Cash at pickup'
+                    : 'Cash on delivery'}
               </span>
             </div>
             <div className="mt-1.5 flex items-center justify-between font-body text-[13px]">
@@ -430,6 +469,36 @@ export default function OrderingPage({
           )}
         </motion.section>
 
+        {/* ── Delivery or self pickup ── */}
+        <motion.section variants={fadeUpItem} className="mb-6 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-charcoal-900/5">
+          <h2 className="mb-3 font-display text-[15px] font-semibold text-charcoal-900">How do you want your order?</h2>
+          <div className="grid grid-cols-2 gap-2.5">
+            {([
+              { key: 'delivery', label: 'Delivery', sub: `₹${DELIVERY_FEE} · partner brings it`, Icon: Bike },
+              { key: 'self_pickup', label: 'Self pickup', sub: 'Free · collect from the kitchen', Icon: Store },
+            ] as const).map(({ key, label, sub, Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFulfillment(key)}
+                className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition ${
+                  fulfillment === key ? 'border-chili-500 bg-chili-500/5' : 'border-charcoal-900/10 hover:bg-cream-50'
+                }`}
+              >
+                <Icon className={`h-4 w-4 ${fulfillment === key ? 'text-chili-500' : 'text-charcoal-900/40'}`} />
+                <span className="font-body text-[13.5px] font-semibold text-charcoal-900">{label}</span>
+                <span className="font-body text-[11.5px] text-charcoal-900/50">{sub}</span>
+              </button>
+            ))}
+          </div>
+          {fulfillment === 'self_pickup' && (
+            <p className="mt-3 flex items-start gap-1.5 font-body text-[12px] text-charcoal-900/60">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-charcoal-900/30" />
+              Pick up from {kitchen.kitchenName || kitchen.kitchenLocation || 'the kitchen'}. You'll get a pickup code once your order is ready — show it at the kitchen. No delivery partner will be assigned.
+            </p>
+          )}
+        </motion.section>
+
         {/* ── Cart items ── */}
         <motion.section variants={fadeUpItem} className="mb-6 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-charcoal-900/5">
           <h2 className="mb-3 font-display text-[15px] font-semibold text-charcoal-900">
@@ -586,8 +655,8 @@ export default function OrderingPage({
               </div>
             )}
             <div className="flex justify-between text-charcoal-900/70">
-              <span>Delivery fee</span>
-              <span>₹{DELIVERY_FEE}</span>
+              <span>{fulfillment === 'self_pickup' ? 'Delivery fee (self pickup)' : 'Delivery fee'}</span>
+              <span>{fulfillment === 'self_pickup' ? 'Free' : `₹${deliveryFee}`}</span>
             </div>
             <div className="flex justify-between text-charcoal-900/70">
               <span>Platform fee</span>
@@ -640,8 +709,12 @@ export default function OrderingPage({
                 <Wallet className="h-4 w-4 text-charcoal-900/70" />
               </div>
               <div className="flex-1">
-                <p className="font-body text-[14px] font-semibold text-charcoal-900">Cash on delivery</p>
-                <p className="font-body text-[12px] text-charcoal-900/50">Pay when your order arrives</p>
+                <p className="font-body text-[14px] font-semibold text-charcoal-900">
+                  {fulfillment === 'self_pickup' ? 'Pay at pickup' : 'Cash on delivery'}
+                </p>
+                <p className="font-body text-[12px] text-charcoal-900/50">
+                  {fulfillment === 'self_pickup' ? 'Pay cash when you collect your order' : 'Pay when your order arrives'}
+                </p>
               </div>
               <ChevronRight className="h-4 w-4 text-charcoal-900/30" />
             </button>

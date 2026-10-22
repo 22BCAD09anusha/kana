@@ -1,0 +1,186 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function authenticated() {
+      return request.auth != null;
+    }
+
+    function signedIn() {
+      return authenticated()
+        && (!exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'active') != 'suspended');
+    }
+
+    // This custom claim is set only by the trusted Firebase Admin SDK script.
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function isApprovedCook() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', null) == 'cook'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('fssaiVerified', false) == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('verificationStatus', null) == 'verified'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('fssaiReviewedBy', null) is string
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'active') != 'suspended';
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.role in ['customer', 'cook', 'delivery']
+          && request.resource.data.get('fssaiVerified', false) == false
+          && request.resource.data.get('verificationStatus', null) != 'verified');
+      allow get: if isAdmin() || (authenticated() && request.auth.uid == userId);
+      allow update: if isAdmin()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.role == resource.data.role
+          && (!request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['fssaiVerified', 'verificationStatus'])
+            || (request.resource.data.get('fssaiVerified', false) == false
+              && request.resource.data.get('verificationStatus', null) != 'verified'))
+          && (!request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['fssaiReviewedAt', 'fssaiReviewedBy', 'fssaiReviewNote'])
+            || (request.resource.data.get('fssaiReviewedAt', null) == null
+              && request.resource.data.get('fssaiReviewedBy', null) == null
+              && request.resource.data.get('fssaiReviewNote', null) == null))
+          && !request.resource.data.diff(resource.data).affectedKeys()
+               .hasAny([
+                 'fssaiHolderName', 'fssaiExpiryDate',
+                 'fssaiVerified', 'verificationStatus', 'fssaiReviewedAt',
+                 'fssaiReviewedBy', 'fssaiReviewNote',
+                 'accountStatus', 'accountStatusReason', 'accountStatusChangedAt',
+                 'accountStatusChangedBy', 'adminNotificationType',
+                 'adminNotificationStatus', 'adminNotificationSentAt'
+               ]))
+        // Customer reviews can update only the kitchen rating summary.
+        || (signedIn()
+          && request.auth.uid != userId
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['ratingSum', 'ratingCount', 'rating', 'reviewCount', 'lastReviewId']));
+      allow delete: if isAdmin();
+    }
+
+    match /dishes/{dishId} {
+      allow read: if true;
+      allow create: if isAdmin()
+        || (isApprovedCook() && request.auth.uid == request.resource.data.cookId);
+      allow update, delete: if isAdmin()
+        || (isApprovedCook() && request.auth.uid == resource.data.cookId);
+    }
+
+    match /orders/{orderId} {
+      allow read: if isAdmin() || (signedIn() && (
+        (request.auth.uid == resource.data.cookId && isApprovedCook())
+        || request.auth.uid == resource.data.customerId
+        || request.auth.uid == resource.data.get('deliveryPartnerId', null)
+        || (resource.data.get('deliveryPartnerId', null) == null && resource.data.status == 'out_for_delivery')
+      ));
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.customerId;
+      allow update: if isAdmin() || (signedIn() && (
+        (request.auth.uid == resource.data.cookId && isApprovedCook())
+        || (request.auth.uid == resource.data.customerId
+          && (request.resource.data.status == resource.data.status
+            || (request.resource.data.status == 'cancelled'
+              && resource.data.status == 'pending'
+              && request.time < resource.data.createdAt + duration.value(120, 's')
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['status', 'cancelledBy', 'cancelledAt', 'refundStatus', 'deliveryOtp', 'updatedAt']))))
+        || request.auth.uid == resource.data.get('deliveryPartnerId', null)
+        || (resource.data.get('deliveryPartnerId', null) == null
+          && request.resource.data.deliveryPartnerId == request.auth.uid)
+      ));
+      allow delete: if isAdmin() || (signedIn() && (
+        request.auth.uid == resource.data.customerId
+        || (request.auth.uid == resource.data.cookId && isApprovedCook())
+      ));
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.customerId
+        && reviewId == request.resource.data.orderId
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && (!('imageUrls' in request.resource.data)
+            || (request.resource.data.imageUrls is list
+              && request.resource.data.imageUrls.size() <= 3));
+      allow update: if signedIn()
+        && request.auth.uid == resource.data.cookId
+        && isApprovedCook()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['cookReply', 'cookReplyAt'])
+        && request.resource.data.cookReply is string
+        && request.resource.data.cookReply.size() <= 500;
+      allow delete: if isAdmin();
+    }
+
+    match /issues/{issueId} {
+      allow read: if isAdmin() || (signedIn()
+        && request.auth.uid == resource.data.customerId);
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.customerId
+        && issueId == request.resource.data.orderId
+        && get(/databases/$(database)/documents/orders/$(issueId)).data.customerId == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(issueId)).data.cookId == request.resource.data.cookId
+        && request.resource.data.status == 'open'
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 1000
+        && (!('imageUrls' in request.resource.data)
+          || (request.resource.data.imageUrls is list
+            && request.resource.data.imageUrls.size() <= 4));
+      allow update: if isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'adminResponse', 'resolvedAt'])
+          && request.resource.data.status in ['refund_approved', 'rejected', 'resolved']
+          && request.resource.data.adminResponse is string
+          && request.resource.data.adminResponse.size() <= 500;
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      // Application flows include legitimate cook-to-delivery-partner notices.
+      allow create: if isAdmin() || signedIn();
+      allow read, update: if isAdmin()
+        || (signedIn() && request.auth.uid == resource.data.toUserId);
+      allow delete: if isAdmin();
+    }
+
+    match /supportMessages/{messageId} {
+      allow read: if isAdmin()
+        || (signedIn() && request.auth.uid == resource.data.customerId);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'threadId', 'customerId', 'customerName', 'customerEmail',
+          'senderId', 'senderRole', 'senderName', 'body', 'createdAt'
+        ])
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.senderRole == 'customer'
+        && request.resource.data.customerName
+             == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
+        && request.resource.data.customerEmail
+             == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email
+        && request.resource.data.senderName == request.resource.data.customerName
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && request.resource.data.body.size() <= 2000
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.threadId is string
+        && (
+          (messageId == request.resource.data.threadId
+            && !exists(/databases/$(database)/documents/supportMessages/$(messageId)))
+          || (messageId != request.resource.data.threadId
+            && exists(/databases/$(database)/documents/supportMessages/$(request.resource.data.threadId))
+            && get(/databases/$(database)/documents/supportMessages/$(request.resource.data.threadId)).data.customerId == request.auth.uid)
+        );
+      allow update, delete: if false;
+    }
+  }
+}
