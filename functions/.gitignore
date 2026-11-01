@@ -1,0 +1,27 @@
+# Compiled JavaScript files
+lib/**/*.js
+lib/**/*.js.map
+
+# TypeScript declaration files
+typings/
+
+# Node.js dependencies
+node_modules/
+
+# Local files
+*.local
+
+# Environment variables and API keys
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Secrets and credentials
+secrets/
+credentials.json
+
+# TypeScript build cache
+*.tsbuildinfo
