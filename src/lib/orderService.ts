@@ -44,6 +44,7 @@ export interface Order {
   paymentMethod: 'razorpay' | 'cod'
   status: OrderStatus
   createdAt: Timestamp | null
+  updatedAt?: Timestamp | null
   // Straight-line km between the cook's kitchen and the customer's saved
   // location, computed once both have coordinates on file (see
   // ensureOrderFulfillmentMode). Null until that's been done, or if either
@@ -65,9 +66,8 @@ export interface Order {
   // A 4-digit code generated the moment a delivery partner accepts (see
   // acceptDeliveryOffer) and shown to the customer on their order-tracking
   // screen. The partner has to ask the customer for it and enter it back in
-  // (see completeDeliveryOrder) before the order can be marked delivered —
-  // this is what stops a delivery being marked "done" without actually
-  // reaching the right customer. Cleared back to null once used.
+  // (see completeDeliveryOrder) before the order can be marked delivered.
+  // Cleared back to null once used.
   deliveryOtp: string | null
   // For paymentMethod === 'cod' deliveries only: whether the partner has
   // confirmed collecting cash from the customer. Required (must be true)
@@ -75,11 +75,8 @@ export interface Order {
   // Always true for razorpay orders, since there's no cash to collect.
   cashCollected: boolean
   // The delivery partner's live GPS position while this order is
-  // out_for_delivery (see updateLiveDeliveryLocation, written from
-  // DeliveryOrders.tsx via the browser's geolocation watch). Null until the
-  // partner's device has reported a position at least once, and whenever
-  // they haven't granted location permission — the customer's tracking map
-  // just falls back to a straight-line estimate in that case.
+  // out_for_delivery (see updateLiveDeliveryLocation). Null until the
+  // partner's device has reported a position at least once.
   deliveryPartnerLat: number | null
   deliveryPartnerLng: number | null
   // Snapshot of the two endpoints, written by ensureOrderFulfillmentMode so
@@ -93,8 +90,7 @@ export interface Order {
   customerLat: number | null
   customerLng: number | null
   // Live trip state, written when the partner accepts and then on every
-  // location update from DeliveryOrders.tsx. etaMinutes = minutes until the
-  // food reaches the customer, counting down as the partner moves.
+  // location update. etaMinutes = minutes until the food reaches the customer.
   etaMinutes: number | null
   // Initial estimated delivery timestamp, captured once when a partner accepts
   // so admin delay checks are not reset by each live countdown update.
@@ -102,11 +98,33 @@ export interface Order {
   deliveryPhase: DeliveryPhase | null
   // Set when the customer cancels (see cancelOrderByCustomer).
   cancelledBy?: 'customer' | 'cook' | null
+  cancelledAt?: Timestamp | null
   refundStatus?: 'not_required' | 'pending' | 'processed' | null
   // Set once the customer has reviewed this order (see submitReview).
   reviewed?: boolean
   reviewRating?: number | null
+  // Set once the customer has rated the delivery partner (see the
+  // deliveryRatings collection and the Firestore rules).
+  deliveryRated?: boolean
+  deliveryRating?: number | null
 }
+
+// ── Write allowlists (must match firestore.rules) ─────────────────────────────
+// The rules enforce these server-side. The client-side lists exist so the
+// code and the rules can't drift apart silently.
+export const CUSTOMER_WRITABLE_FIELDS = [
+  'fulfillmentChoice', 'reviewed', 'reviewRating', 'updatedAt',
+] as const
+
+export const PARTNER_TRIP_FIELDS = [
+  'deliveryPartnerLat', 'deliveryPartnerLng', 'deliveryPhase', 'etaMinutes', 'etaDeadlineAt',
+] as const
+
+export const PARTNER_ACCEPT_FIELDS = [
+  'deliveryPartnerId', 'deliveryPartnerName', 'deliveryPartnerPhone',
+  'deliveryOtp', 'cashCollected',
+  ...PARTNER_TRIP_FIELDS,
+] as const
 
 // Ordered so index+1 is always "what happens next" for a delivery order.
 export const ORDER_STATUS_FLOW: OrderStatus[] = ['pending', 'accepted', 'preparing', 'out_for_delivery', 'completed']
@@ -210,8 +228,7 @@ const DELIVERY_OFFER_RADIUS_KM = 5
 //         in production; the cook gets an error if nobody is close).
 // false → if nobody is inside the radius, the order is still offered to the
 //         closest registered partners rather than stranding it. Handy while
-//         testing with a single delivery partner. The offer text always shows
-//         how far the pickup is, so a far partner can see it and decline.
+//         testing with a single delivery partner.
 const STRICT_NEARBY_ONLY = true
 
 // Thrown by notifyNearbyDeliveryPartners when there is simply nobody to offer
@@ -263,12 +280,12 @@ export async function notifyNearbyDeliveryPartners(order: Order): Promise<{ noti
   const ranked = partners
     .map((p) => {
       const here: LatLng | null = p.deliveryLat != null && p.deliveryLng != null ? { lat: p.deliveryLat, lng: p.deliveryLng } : null
-      const pickupKm = kitchen && here ? haversineKm(kitchen.lat, kitchen.lng, here.lat, here.lng) : null
+      const pickupKm = here ? haversineKm(kitchen.lat, kitchen.lng, here.lat, here.lng) : null
       return { p, here, pickupKm }
     })
     .sort((x, y) => (x.pickupKm ?? Infinity) - (y.pickupKm ?? Infinity))
 
-  const nearby = kitchen ? ranked.filter((x) => x.pickupKm != null && x.pickupKm <= DELIVERY_OFFER_RADIUS_KM) : ranked
+  const nearby = ranked.filter((x) => x.pickupKm != null && x.pickupKm <= DELIVERY_OFFER_RADIUS_KM)
   const toNotify = nearby.length > 0 ? nearby : STRICT_NEARBY_ONLY ? [] : ranked
   if (toNotify.length === 0) {
     throw new NoDeliveryPartnerError(`No delivery partner is within ${DELIVERY_OFFER_RADIUS_KM} km of this kitchen right now.`)
@@ -318,7 +335,7 @@ export async function acceptDeliveryOffer(
     if (!isActiveStatus(current.status)) {
       throw new Error('This order is no longer active.')
     }
-    if (current.fulfillmentMode === 'self_pickup' || current.fulfillmentChoice === 'self_pickup') {
+    if (isSelfPickupOrder(current)) {
       throw new Error('This order is self-pickup — no delivery needed.')
     }
 
@@ -360,14 +377,13 @@ export async function acceptDeliveryOffer(
 
 // Delivery partner taps "Mark delivered". Unlike updateOrderStatus (a thin,
 // trusting wrapper used by the cook for every other transition), this one
-// actually checks something before writing:
-//   - the code the partner typed in must match the OTP the customer was
-//     shown (see acceptDeliveryOffer) — proves the handoff happened at the
-//     right doorstep, not just that someone tapped a button
-//   - for paymentMethod === 'cod' orders, cash must have been collected
-// Runs as a transaction so a partner can't slip past the OTP/cash check by
-// racing two taps, and so the check always runs against the OTP actually
-// stored on the order right now, not a possibly-stale copy in the UI.
+// checks the OTP and cash collection before writing.
+//
+// IMPORTANT: this check runs in the browser. The delivery partner can read
+// deliveryOtp from the order document, so it does NOT prove the handoff
+// happened. Treat it as a UX guard until the OTP moves to a document the
+// partner can't read (see the notes after the rules). The Firestore rules
+// cannot verify the OTP themselves.
 export async function completeDeliveryOrder(
   orderId: string,
   enteredOtp: string,
@@ -512,12 +528,11 @@ export async function deleteOrder(orderId: string): Promise<void> {
 
 // ── Customer cancellation (within a short window) ────────────────────────────
 // A customer may cancel on their own only for the first CANCEL_WINDOW_SECONDS
-// after placing the order, and only before the food has left the kitchen.
+// after placing the order, and only before the kitchen accepts it.
 // Cancelling just flips the order to 'cancelled' and records how any money
 // should go back (refundStatus). The actual Razorpay refund CANNOT be issued
 // from the browser (it needs your Razorpay secret key) — your backend should
-// watch for orders with refundStatus === 'pending' (or expose a
-// /api/orders/refund endpoint you call after this) and call Razorpay's refund
+// watch for orders with refundStatus === 'pending' and call Razorpay's refund
 // API, then set refundStatus to 'processed'.
 export const CANCEL_WINDOW_SECONDS = 120
 const CUSTOMER_CANCELLABLE: OrderStatus[] = ['pending']
@@ -555,7 +570,7 @@ export async function cancelOrderByCustomer(orderId: string): Promise<{ refundSt
       throw new Error('Once the kitchen accepts your order, it can no longer be cancelled.')
     }
     if (!canCustomerCancel(current)) {
-      throw new Error('The 2-minute cancellation window has passed. Please contact the kitchen.')
+      throw new Error(`The ${CANCEL_WINDOW_SECONDS / 60}-minute cancellation window has passed. Please contact the kitchen.`)
     }
 
     const refundStatus: RefundStatus = current.paymentMethod === 'razorpay' ? 'pending' : 'not_required'
@@ -578,7 +593,10 @@ export async function cancelOrderByCustomer(orderId: string): Promise<{ refundSt
 //   2. marks the order as reviewed (so the UI can show "You rated ★4")
 //   3. updates the cook's profile aggregate: ratingSum, ratingCount, and the
 //      rating / reviewCount fields the rest of the app already displays
-// The first real review replaces the old self-reported rating/reviewCount.
+//
+// KNOWN GAP: step 3 is written by the customer's browser, so the rules have
+// to let customers write rating fields on other users' profiles. A backend
+// function should own that aggregate instead. See the notes after the rules.
 export interface Review {
   id: string
   orderId: string
@@ -649,7 +667,6 @@ export async function submitReview(
 // Approving a refund on an ONLINE-paid order sets order.refundStatus to
 // 'pending' — same flag cancelOrderByCustomer uses — so your backend's
 // Razorpay refund job picks it up. A browser can't issue Razorpay refunds.
-// For cash orders, KANA support requests payment details from the customer.
 export type IssueType = 'spoilt' | 'wrong_item' | 'missing_item' | 'other'
 export type IssueStatus = 'open' | 'refund_approved' | 'rejected' | 'resolved'
 
@@ -785,16 +802,18 @@ export async function replyToReview(reviewId: string, text: string): Promise<voi
 
 // ── Live delivery-partner location (for the customer's tracking map) ──────────
 // Written from DeliveryOrders.tsx on a throttled interval while the partner
-// has this order out_for_delivery — see the geolocation watch there. Plain
-// best-effort write: a failed or missed update just means the customer's
-// map doesn't move this tick, nothing else in the order flow depends on it.
+// has this order out_for_delivery. Best-effort: a failed or missed update just
+// means the customer's map doesn't move this tick.
 export async function updateLiveDeliveryLocation(
   orderId: string,
   lat: number,
   lng: number,
   trip: { deliveryPhase?: DeliveryPhase; etaMinutes?: number | null } = {},
 ): Promise<void> {
-  await updateDoc(doc(db, 'orders', orderId), { deliveryPartnerLat: lat, deliveryPartnerLng: lng, ...trip })
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new Error('Invalid location coordinates.')
+  }
+  await updateDoc(doc(db, 'orders', orderId), { deliveryPartnerLat: lat, deliveryPartnerLng: lng, ...trip, updatedAt: serverTimestamp() })
 }
 
 // Kitchen + customer coordinates for an order: the snapshot on the order if
@@ -814,19 +833,13 @@ export async function getOrderPoints(order: Order): Promise<{ kitchen: LatLng | 
 }
 
 // Re-exported so OrderHistoryPanel.tsx can work out "how far away is the
-// partner right now" without needing to know about distance.ts directly —
-// same helper acceptDeliveryOffer's matching logic and ensureOrderFulfillmentMode
-// already use elsewhere in this file.
+// partner right now" without needing to know about distance.ts directly.
 export { haversineKm } from './distance'
 export { tripEtaMinutes, deliveryFeeForKm, type DeliveryPhase } from './trip'
 
 // Straight-line-distance ETA — there's no routing/traffic API wired up here,
-// so this is deliberately a rough estimate, same "good enough, not
-// routing-grade" caveat as DELIVERY_OFFER_RADIUS_KM and the self-pickup
-// distance band above. 18 km/h is a rough average for city delivery
-// (scooter/bike, with stops) — adjust if that doesn't match reality.
-// Now shares the speed + road-factor assumptions in trip.ts. Prefer
-// order.etaMinutes (live, includes the kitchen leg) over calling this.
+// so this is deliberately a rough estimate. Prefer order.etaMinutes (live,
+// includes the kitchen leg) over calling this.
 export function estimateEtaMinutes(straightLineKm: number): number {
   return Math.max(2, minutesForRoadKm(straightLineKm * ROAD_FACTOR))
 }
@@ -868,10 +881,8 @@ function formatCurrencyForNotification(n: number): string {
 
 // ── Live order feed for a cook ────────────────────────────────────────────────
 // A real-time listener (not a one-off fetch) so a newly placed order shows
-// up — and can be flagged as a notification — without the cook having to
-// refresh the page. Sorted client-side rather than via an `orderBy` in the
-// query so this doesn't depend on a composite Firestore index existing
-// (same reasoning as fetchDishesByCook in dishService.ts).
+// up without the cook having to refresh. Sorted client-side rather than via
+// an `orderBy` in the query so this doesn't depend on a composite index.
 //
 // Returns an unsubscribe function — call it on unmount or the listener
 // keeps running.
@@ -893,31 +904,25 @@ export function subscribeToCookOrders(
 }
 
 // Cook advances (or cancels) an order. No transition validation here beyond
-// what the UI already restricts to (see nextStatus) — this is a thin,
-// trusting wrapper around the Firestore write.
+// what the UI already restricts to (see nextStatus) — the rules decide who
+// may write, not which transitions are valid.
 export async function updateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
   await updateDoc(doc(db, 'orders', orderId), { status, updatedAt: serverTimestamp() })
 }
 
 // Called from OrderingPage right after an order is placed, to record whether
-// the customer chose delivery or self pickup at checkout. The backend order
-// endpoints may not store this themselves, so it's written here as well.
-// Allowed by the Firestore rules because the signed-in customer owns the order.
+// the customer chose delivery or self pickup at checkout.
 // Best-effort: the caller ignores failures (the distance rule still applies).
 export async function setOrderFulfillmentChoice(orderId: string, choice: FulfillmentMode): Promise<void> {
+  if (choice !== 'delivery' && choice !== 'self_pickup') {
+    throw new Error('Invalid fulfillment choice.')
+  }
   await updateDoc(doc(db, 'orders', orderId), { fulfillmentChoice: choice, updatedAt: serverTimestamp() })
 }
 
 // ── Live order feed for a customer ────────────────────────────────────────────
-// Same shape as subscribeToCookOrders above, just filtered by customerId
-// instead of cookId — this is what powers the customer's order history /
-// tracking screen and the real "Orders placed" count (previously hardcoded
-// to '0' in Dashboard.tsx's ROLE_CONFIG). A live listener rather than a
-// one-off fetch so a COD/Razorpay order the customer just placed — and any
-// status update the cook makes afterwards — shows up without a refresh.
-//
-// Returns an unsubscribe function — call it on unmount or the listener
-// keeps running.
+// Same shape as subscribeToCookOrders, filtered by customerId. Returns an
+// unsubscribe function — call it on unmount.
 export function subscribeToCustomerOrders(
   customerId: string,
   onChange: (orders: Order[]) => void,
@@ -956,19 +961,16 @@ export function subscribeToDeliveryOrders(
 }
 
 // ── Notifications ──────────────────────────────────────────────────────────────
-// A plain Firestore collection rather than push notifications (FCM would
-// need a service worker + backend signing, which is more infra than this
-// project needs). Each doc is one notification for one user; the delivery
-// dashboard's bell badge is just "how many of mine are unread".
+// A plain Firestore collection rather than push notifications. Each doc is
+// one notification for one user.
 export interface AppNotification {
   id: string
   toUserId: string
   orderId: string
-  // 'delivery_offer': sent to nearby delivery partners when a cook marks an
-  // order out for delivery — nobody is assigned yet, this is an invite to
-  // accept (see notifyNearbyDeliveryPartners). 'delivery_assigned': sent to
-  // the cook once a delivery partner actually accepts (see
-  // acceptDeliveryOffer) — the cook-facing confirmation, not the offer itself.
+  // 'delivery_offer': sent by the cook to nearby delivery partners when an
+  // order goes out for delivery — nobody is assigned yet, this is an invite
+  // to accept (see notifyNearbyDeliveryPartners). 'delivery_assigned': sent
+  // by the partner to the cook once they accept (see acceptDeliveryOffer).
   type: 'delivery_offer' | 'delivery_assigned'
   message: string
   read: boolean

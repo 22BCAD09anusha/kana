@@ -48,7 +48,12 @@ export interface Dish {
   foodType: FoodType
 
   description: string | null
+
+  // A dish can belong to several categories (e.g. Lunch and Dinner).
+  // `category` is kept as the first entry for older code that reads it.
+  categories: string[]
   category: string | null
+
   imageUrl: string | null
 
   // Availability
@@ -63,15 +68,19 @@ export interface DishInput {
   name: string
   price: number
 
-  // New fields
+  // Quantity / serving
   quantity: number
   quantityUnit: string
+
+  // Stock
   stock: number
+
+  // Extra information
   preparationTime: string
   foodType: FoodType
 
   description?: string
-  category?: string
+  categories?: string[]
 
   // Allows CookMenu to control availability automatically
   isAvailable?: boolean
@@ -143,6 +152,22 @@ export function validateDishImage(file: File): string | null {
   }
 
   return null
+}
+
+// ── Categories ───────────────────────────────────────────────────────────────
+
+// Cleans up a list of category labels: trims spaces, removes blanks and
+// duplicates (ignoring case), and keeps the first spelling the cook used.
+export function normalizeCategories(input: string[] | undefined | null): string[] {
+  if (!input) return []
+  const seen = new Map<string, string>()
+  for (const raw of input) {
+    const label = raw.trim().replace(/\s+/g, ' ')
+    if (!label) continue
+    const key = label.toLowerCase()
+    if (!seen.has(key)) seen.set(key, label)
+  }
+  return Array.from(seen.values())
 }
 
 // ── Image compression ────────────────────────────────────────────────────────
@@ -276,6 +301,13 @@ export async function createDish(
     throw new Error(imageError)
   }
 
+  // Clean up categories (at least one is required by the form)
+  const categories = normalizeCategories(input.categories)
+
+  if (categories.length === 0) {
+    throw new Error('Please choose at least one category.')
+  }
+
   // Create a new Firestore document reference
   const dishRef = doc(collection(db, 'dishes'))
 
@@ -306,7 +338,8 @@ export async function createDish(
 
     // Existing information
     description: input.description?.trim() || null,
-    category: input.category?.trim() || null,
+    categories,
+    category: categories[0] ?? null,
     imageUrl,
 
     // Automatically unavailable when stock is 0
@@ -424,10 +457,16 @@ export async function updateDish(
       updates.description.trim() || null
   }
 
-  // Category
-  if (updates.category !== undefined) {
-    patch.category =
-      updates.category.trim() || null
+  // Categories (a dish can belong to several)
+  if (updates.categories !== undefined) {
+    const categories = normalizeCategories(updates.categories)
+
+    if (categories.length === 0) {
+      throw new Error('Please choose at least one category.')
+    }
+
+    patch.categories = categories
+    patch.category = categories[0] ?? null
   }
 
   // Manual availability update
@@ -495,6 +534,13 @@ export async function fetchDishesByCook(
   const dishes = snap.docs.map((d) => {
     const data = d.data()
 
+    // Older dishes only have a single `category` string; turn it into a list.
+    const categories: string[] = Array.isArray(data.categories)
+      ? data.categories
+      : data.category
+        ? [data.category]
+        : []
+
     return {
       ...data,
       id: d.id,
@@ -507,7 +553,8 @@ export async function fetchDishesByCook(
       preparationTime: data.preparationTime ?? '',
       foodType: data.foodType ?? 'Veg',
       description: data.description ?? null,
-      category: data.category ?? null,
+      categories,
+      category: categories[0] ?? null,
       imageUrl: data.imageUrl ?? null,
       isAvailable: data.isAvailable ?? false,
       createdAt: data.createdAt ?? null,
