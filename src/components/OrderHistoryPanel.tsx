@@ -9,7 +9,6 @@ import {
   X,
   Store,
   Trash2,
-  Star,
   AlertTriangle,
 } from 'lucide-react'
 import {
@@ -19,26 +18,22 @@ import {
   canCustomerCancel,
   cancelSecondsLeft,
   refundMessageFor,
-  submitReview,
   submitIssue,
   canReportIssue,
   subscribeToCustomerIssues,
   ISSUE_TYPE_LABELS,
   ISSUE_STATUS_LABELS,
-  subscribeToCustomerReviews,
   type IssueType,
   type Order,
   type OrderStatus,
   type OrderIssue,
-  type Review,
 } from '../lib/orderService'
 import { fetchDishesByCook, type Dish } from '../lib/dishService'
 import { fetchUserProfile } from '../lib/authService'
 import type { UserProfile } from '../types'
 import type { CartLine } from './OrderingPage'
-import ReviewPhotoPicker from './ReviewPhotoPicker'
 import ReportPhotoPicker from './ReportPhotoPicker'
-import OrderTrackingModal, { DeliveryRatingBox } from './OrderTrackingModal'
+import OrderTrackingModal from './OrderTrackingModal'
 
 interface OrderHistoryPanelProps {
   orders: Order[]
@@ -113,22 +108,10 @@ export default function OrderHistoryPanel({ orders, onReorder }: OrderHistoryPan
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const [cancelNotices, setCancelNotices] = useState<Record<string, string>>({})
   const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null)
-  const [reviewsByOrderId, setReviewsByOrderId] = useState<Record<string, Review>>({})
-  const [reviewsError, setReviewsError] = useState<string | null>(null)
   const [issuesByOrderId, setIssuesByOrderId] = useState<Record<string, OrderIssue>>({})
   const [issuesError, setIssuesError] = useState<string | null>(null)
 
   const customerId = orders[0]?.customerId ?? ''
-
-  useEffect(() => {
-    if (!customerId) return
-    setReviewsError(null)
-    return subscribeToCustomerReviews(
-      customerId,
-      (reviews) => setReviewsByOrderId(Object.fromEntries(reviews.map((review) => [review.orderId, review]))),
-      (error) => setReviewsError(error.message || 'Could not load kitchen replies.'),
-    )
-  }, [customerId])
 
   useEffect(() => {
     if (!customerId) return
@@ -259,11 +242,6 @@ export default function OrderHistoryPanel({ orders, onReorder }: OrderHistoryPan
     <>
       {loadingDetails && (
         <p className="mb-3 font-body text-[12px] text-charcoal-900/45">Loading order details…</p>
-      )}
-      {reviewsError && (
-        <p role="alert" className="mb-3 font-body text-[12px] text-chili-600">
-          Kitchen replies could not be loaded. {reviewsError}
-        </p>
       )}
       {issuesError && (
         <p role="alert" className="mb-3 font-body text-[12px] text-chili-600">
@@ -426,11 +404,7 @@ export default function OrderHistoryPanel({ orders, onReorder }: OrderHistoryPan
               )}
 
               {status === 'completed' && (
-                <>
-                  <DeliveryRatingBox order={order} />
-                  <ReviewBox order={order} review={reviewsByOrderId[order.id]} />
-                  <ReportIssueBox order={order} issue={issuesByOrderId[order.id]} />
-                </>
+                <ReportIssueBox order={order} issue={issuesByOrderId[order.id]} />
               )}
             </div>
           )
@@ -441,96 +415,6 @@ export default function OrderHistoryPanel({ orders, onReorder }: OrderHistoryPan
         <OrderTrackingModal orderId={trackingOrderId} onClose={() => setTrackingOrderId(null)} />
       )}
     </>
-  )
-}
-
-// ── Review box (shown on completed orders) ───────────────────────────────────
-function ReviewBox({ order, review }: { order: Order; review?: Review }) {
-  const [stars, setStars] = useState(0)
-  const [hover, setHover] = useState(0)
-  const [comment, setComment] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [justReviewed, setJustReviewed] = useState<number | null>(null)
-  const [photos, setPhotos] = useState<string[]>([])
-
-  const reviewedRating = order.reviewed ? order.reviewRating ?? null : justReviewed
-  if (order.reviewed || justReviewed != null) {
-    return (
-      <div className="mt-3 rounded-xl border border-gold-500/25 bg-gold-50/50 px-4 py-3">
-        <div className="flex items-center gap-1.5">
-          <p className="font-body text-[12.5px] text-charcoal-900/70">Thanks for your review!</p>
-          {reviewedRating != null && (
-            <span className="ml-auto flex items-center gap-0.5 font-body text-[12.5px] font-semibold text-gold-700">
-              {reviewedRating} <Star className="h-3.5 w-3.5 fill-current" />
-            </span>
-          )}
-        </div>
-        {review?.cookReply && (
-          <div className="mt-2 border-t border-gold-500/20 pt-2">
-            <p className="font-body text-[11.5px] font-semibold text-charcoal-900/55">Kitchen reply</p>
-            <p className="mt-0.5 whitespace-pre-wrap font-body text-[12.5px] text-charcoal-900/75">{review.cookReply}</p>
-          </div>
-        )}
-      </div>
-    )
-  }
-
-  async function handleSubmit() {
-    if (stars < 1) {
-      setError('Tap the stars to choose a rating.')
-      return
-    }
-    setError(null)
-    setSaving(true)
-    try {
-      await submitReview(order, stars, comment, photos)
-      setJustReviewed(stars)
-    } catch (err: unknown) {
-      setError((err as { message?: string }).message ?? "Couldn't submit your review. Please try again.")
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div className="mt-3 rounded-xl border border-charcoal-900/10 bg-cream-50 px-4 py-3.5">
-      <p className="font-body text-[12.5px] font-semibold text-charcoal-900">How was your order?</p>
-      <div className="mt-1.5 flex gap-1" onMouseLeave={() => setHover(0)}>
-        {[1, 2, 3, 4, 5].map((n) => (
-          <button
-            key={n}
-            type="button"
-            aria-label={`${n} star${n === 1 ? '' : 's'}`}
-            onMouseEnter={() => setHover(n)}
-            onClick={() => setStars(n)}
-            className="p-0.5"
-          >
-            <Star className={`h-6 w-6 ${n <= (hover || stars) ? 'fill-gold-500 text-gold-500' : 'text-charcoal-900/25'}`} />
-          </button>
-        ))}
-      </div>
-      <textarea
-        value={comment}
-        onChange={(e) => setComment(e.target.value)}
-        maxLength={500}
-        rows={2}
-        placeholder="Tell others about the food (optional)"
-        className="mt-2 w-full resize-none rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 font-body text-[13px] text-charcoal-900 outline-none focus:border-gold-500/50"
-      />
-      <div className="mt-2.5">
-        <ReviewPhotoPicker urls={photos} onChange={setPhotos} disabled={saving} />
-      </div>
-      {error && <p className="mt-1.5 font-body text-[12px] text-chili-600">{error}</p>}
-      <button
-        type="button"
-        onClick={handleSubmit}
-        disabled={saving}
-        className="mt-2 rounded-full bg-chili-500 px-4 py-2 font-body text-[12px] font-semibold text-white transition hover:bg-chili-600 disabled:opacity-40"
-      >
-        {saving ? 'Submitting…' : 'Submit review'}
-      </button>
-    </div>
   )
 }
 

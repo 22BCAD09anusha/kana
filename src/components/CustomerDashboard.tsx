@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
+import ActiveOrderCard from './ActiveOrderCard'
 import {
   Search,
   MapPin,
@@ -1077,6 +1078,7 @@ export default function CustomerDashboard({ profile, onOpenKitchen }: CustomerDa
             </div>
           </div>
         </section>
+        <ActiveOrderCard orders={customerOrders} />
 
         {/* ── Decorative dish strip: not clickable, seamless loop ── */}
         <div aria-hidden="true" className="pointer-events-none mb-7 select-none overflow-hidden rounded-2xl bg-white/80 py-3 shadow-sm ring-1 ring-charcoal-900/5">

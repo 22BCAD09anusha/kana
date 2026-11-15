@@ -1232,7 +1232,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-sm flex-col border-l border-charcoal-900/10 bg-cream-50 shadow-2xl"
+              className="fixed bottom-0 right-0 top-0 z-50 flex w-full md:w-1/2 flex-col border-l border-charcoal-900/10 bg-cream-50 shadow-2xl"
             >
               <div className="flex items-center justify-between border-b border-charcoal-900/10 bg-white px-6 py-5">
                 <h2 className="font-display text-xl font-semibold text-charcoal-900">Profile</h2>
