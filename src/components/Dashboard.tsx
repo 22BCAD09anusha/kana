@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { LogOut, ShoppingBag, ChefHat, Bike, Shield, CheckCircle2, ShoppingCart, X, Loader2, Upload, ExternalLink, UtensilsCrossed, IndianRupee, Star, Check, AlertCircle, Camera, Phone, Pencil, Bell, ClipboardList, ChevronRight as ChevronRightIcon, MapPin } from 'lucide-react'
+import { LogOut, ShoppingBag, ChefHat, Bike, Shield, CheckCircle2, ShoppingCart, X, Loader2, Upload, ExternalLink, UtensilsCrossed, IndianRupee, Star, Check, AlertCircle, Camera, Phone, Pencil, Bell, ClipboardList, ChevronRight as ChevronRightIcon, MapPin, User } from 'lucide-react'
 import SteamMark from './SteamMark'
 import CustomerDashboard from './CustomerDashboard'
 import CookMenu from './CookMenu'
 import CookOrders from './CookOrders'
 import DeliveryOrders from './DeliveryOrders'
+import DeliveryPartnerHome from './DeliveryPartnerHome'
 import OrderHistoryPanel from './OrderHistoryPanel'
 import CookReviews from './CookReviews'
 import AdminDashboard from './AdminDashboard'
@@ -42,10 +43,6 @@ const ROLE_CONFIG = {
     text: 'text-gold-600',
     border: 'border-gold-400/30',
     tagline: 'Order from home kitchens near you.',
-    // 'Orders placed' and 'Kitchens tried' are overridden below with real
-    // numbers from customerOrders (see the "Your Activity" card render).
-    // 'Km of food delivered' has no backing data anywhere in this app yet
-    // (no distance tracking), so it stays a static placeholder for now.
     stats: [
       { label: 'Orders placed', value: '0' },
       { label: 'Kitchens tried', value: '0' },
@@ -96,8 +93,6 @@ const ROLE_CONFIG = {
   },
 }
 
-// Kept in sync with the "What's on your mind?" categories on the customer
-// side so a cook's chosen cuisines actually match what customers browse by.
 const CUISINE_OPTIONS = [
   'North Indian', 'South Indian', 'Chinese', 'Biryani', 'Rolls',
   'Pizza', 'Burgers', 'Desserts', 'Beverages', 'Bengali', 'Gujarati', 'Maharashtrian',
@@ -111,49 +106,36 @@ const cardMotion = {
   }),
 }
 
+// Light pill around the location picker so the address is readable on the
+// orange header. The [&_*] rules force the picker's text to dark.
+const LOCATION_PILL =
+  'w-full rounded-full bg-white px-1 py-0.5 shadow-lg ring-2 ring-white/70 [&_*]:!text-charcoal-900 [&_svg]:!text-chili-600'
+
 export default function Dashboard({ profile: initialProfile }: DashboardProps) {
   const [loggingOut, setLoggingOut] = useState(false)
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [profile, setProfile] = useState(initialProfile)
   const [cookView, setCookView] = useState<'overview' | 'menu' | 'orders'>('overview')
   const [dishCount, setDishCount] = useState<number | null>(null)
-  // The cook's dishes — also used to show dish names on customer reviews.
   const [cookDishes, setCookDishes] = useState<Dish[]>([])
 
   // ── Live orders + notification badge (cook-only) ──
-  // One Firestore listener backs both the "Orders received" stat and the
-  // unread badge on the bell — see the effect below for how a newly
-  // arrived order is told apart from the orders that already existed when
-  // the listener first attached.
   const [cookOrders, setCookOrders] = useState<Order[]>([])
   const [unseenOrderCount, setUnseenOrderCount] = useState(0)
-  // Customer reviews for this kitchen (cook-only), newest first.
   const [cookReviews, setCookReviews] = useState<Review[]>([])
-  const seenOrderIdsRef = useRef<Set<string> | null>(null)
-  // Customer flow: which kitchen (if any) they've tapped into to view its
-  // public menu. Null means they're on the browse/feed view.
+  const [seenOrderIds, setSeenOrderIds] = useState<Set<string> | null>(null)
+  // Customer flow: the kitchen whose public menu is open. Null = browse view.
   const [viewingKitchen, setViewingKitchen] = useState<UserProfile | null>(null)
 
   // ── Live orders (customer-only) ──
-  // Backs the "Orders placed" stat (previously hardcoded to '0' in
-  // ROLE_CONFIG below) and the "My Orders" history/tracking screen.
   const [customerOrders, setCustomerOrders] = useState<Order[]>([])
 
   // ── Cart (customer flow) ──
-  // Lives here so the header badge, the kitchen menu, and the checkout page
-  // all read/write the same state instead of each keeping their own copy.
   const [cart, setCart] = useState<CartLine[]>([])
   const [isCheckingOut, setIsCheckingOut] = useState(false)
-  // Which kitchen the current cart belongs to. Needed so the header cart
-  // icon knows which kitchen's checkout page to jump back into once the
-  // customer has navigated away from it — cart items alone don't carry
-  // that back-reference.
   const [cartKitchen, setCartKitchen] = useState<UserProfile | null>(null)
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0)
 
-  // Used by OrderingPage, where every line already exists in the cart — it
-  // can only change an existing line's quantity or remove it, never add a
-  // brand-new one (that's fine there; the checkout page never adds items).
   function handleUpdateCartQuantity(dishId: string, quantity: number) {
     setCart((prev) => {
       if (quantity <= 0) return prev.filter((l) => l.dish.id !== dishId)
@@ -161,9 +143,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     })
   }
 
-  // Used by CookMenu (viewOnly), where tapping "Add" the first time needs
-  // to insert a brand-new line — handleUpdateCartQuantity above can't do
-  // that since .map() only ever touches lines that already exist.
   function handleAddOrUpdateCartItem(dish: Dish, quantity: number) {
     setCart((prev) => {
       if (quantity <= 0) return prev.filter((l) => l.dish.id !== dish.id)
@@ -173,10 +152,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     })
   }
 
-  // Adding from a kitchen that isn't the cart's current kitchen starts a
-  // fresh cart for that kitchen, the way most food-delivery apps handle it,
-  // instead of silently mixing dishes from two different kitchens into one
-  // order.
   function handleMenuUpdateQuantity(kitchen: UserProfile, dish: Dish, quantity: number) {
     if (cartKitchen && cartKitchen.uid !== kitchen.uid) {
       setCart(quantity > 0 ? [{ dish, quantity }] : [])
@@ -186,25 +161,21 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     setCartKitchen(kitchen)
   }
 
-  // Add-FSSAI-later form state (number only — same simplified check as registration)
+  // ── FSSAI form state ──
   const [fssaiNumber, setFssaiNumber] = useState('')
   const [fssaiSubmitting, setFssaiSubmitting] = useState(false)
   const [fssaiError, setFssaiError] = useState<string | null>(null)
-
-  // Certificate photo — separate, optional attachment (doesn't affect fssaiVerified)
   const [fssaiFileUploading, setFssaiFileUploading] = useState(false)
   const [fssaiFileError, setFssaiFileError] = useState<string | null>(null)
 
-  // ── Kitchen profile (cook-only): cuisines, budget for two, rating ──
-  // Rating/reviewCount are no longer editable: they are the real average of
-  // customer reviews, written by submitReview in orderService.ts.
+  // ── Kitchen profile (cook-only) ──
   const [selectedCuisines, setSelectedCuisines] = useState<string[]>(initialProfile.cuisines ?? [])
   const [budgetForTwo, setBudgetForTwo] = useState(initialProfile.budgetForTwo != null ? String(initialProfile.budgetForTwo) : '')
   const [kitchenProfileSaving, setKitchenProfileSaving] = useState(false)
   const [kitchenProfileError, setKitchenProfileError] = useState<string | null>(null)
   const [kitchenProfileSaved, setKitchenProfileSaved] = useState(false)
 
-  // ── Profile photo + phone number (any role) ──
+  // ── Profile photo + phone (any role) ──
   const [photoUploading, setPhotoUploading] = useState(false)
   const [photoError, setPhotoError] = useState<string | null>(null)
   const [isEditingPhone, setIsEditingPhone] = useState(false)
@@ -213,15 +184,21 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
   const [phoneError, setPhoneError] = useState<string | null>(null)
 
   // ── Order History sub-panel (customer-only) ──
-  // Order History used to render inline inside the profile panel, but that
-  // makes the profile scroll forever once a customer has more than a
-  // handful of orders. It's now just a single "Order History" row inside
-  // the profile; tapping it opens the real list in its own panel, layered
-  // on top of the profile the same way the profile layers on top of the
-  // dashboard.
   const [isOrderHistoryOpen, setIsOrderHistoryOpen] = useState(false)
 
-  // Prevent body scroll when profile (or the order history sub-panel) is open
+  // ── Kitchen location (cook-only) ──
+  const [kitchenLocating, setKitchenLocating] = useState(false)
+  const [kitchenLocationError, setKitchenLocationError] = useState<string | null>(null)
+  const [kitchenLocationInput, setKitchenLocationInput] = useState(initialProfile.kitchenLocation ?? '')
+  const [kitchenLocationSaving, setKitchenLocationSaving] = useState(false)
+
+  // ── Delivery partner location (delivery-only) ──
+  const [deliveryLocating, setDeliveryLocating] = useState(false)
+  const [deliveryLocationError, setDeliveryLocationError] = useState<string | null>(null)
+  const [deliveryLocationInput, setDeliveryLocationInput] = useState(initialProfile.deliveryLocation ?? '')
+  const [deliveryLocationSaving, setDeliveryLocationSaving] = useState(false)
+
+  // Lock body scroll while a panel is open
   useEffect(() => {
     if (isProfileOpen || isOrderHistoryOpen) {
       document.body.style.overflow = 'hidden'
@@ -243,35 +220,37 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     return () => { cancelled = true }
   }, [profile.role, profile.uid, cookView])
 
-  // Live order feed for cooks. Every snapshot updates cookOrders (drives the
-  // "Orders received" stat and the orders page); the id-diffing below is
-  // just for the bell badge — the very first snapshot is the cook's
-  // existing backlog, not new arrivals, so it only seeds seenOrderIdsRef
-  // without incrementing the badge. Every snapshot after that, any order id
-  // not already in the set is genuinely new and bumps the badge.
+  // Live order feed for cooks. The first snapshot is the existing backlog and
+  // only seeds the seen set. Later snapshots bump the bell badge for new ids.
   useEffect(() => {
     if (profile.role !== 'cook') return
-    seenOrderIdsRef.current = null
+    setSeenOrderIds(null)
     const unsubscribe = subscribeToCookOrders(profile.uid, (orders) => {
       setCookOrders(orders)
-      const seen = seenOrderIdsRef.current
-      if (seen === null) {
-        seenOrderIdsRef.current = new Set(orders.map((o) => o.id))
-        return
-      }
-      const newlyArrived = orders.filter((o) => !seen.has(o.id))
-      if (newlyArrived.length > 0) {
-        setUnseenOrderCount((prev) => prev + newlyArrived.length)
-        newlyArrived.forEach((o) => seen.add(o.id))
-      }
+      setSeenOrderIds((prev) => {
+        if (prev === null) return new Set(orders.map((o) => o.id))
+        const newlyArrived = orders.filter((o) => !prev.has(o.id))
+        if (newlyArrived.length > 0) {
+          setUnseenOrderCount((count) => count + newlyArrived.length)
+          const next = new Set(prev)
+          newlyArrived.forEach((o) => next.add(o.id))
+          return next
+        }
+        return prev
+      })
     })
     return unsubscribe
   }, [profile.role, profile.uid])
 
-  // Live list of reviews customers have left for this kitchen.
   useEffect(() => {
     if (profile.role !== 'cook') return
     const unsubscribe = subscribeToCookReviews(profile.uid, setCookReviews)
+    return unsubscribe
+  }, [profile.role, profile.uid])
+
+  useEffect(() => {
+    if (profile.role !== 'customer') return
+    const unsubscribe = subscribeToCustomerOrders(profile.uid, setCustomerOrders)
     return unsubscribe
   }, [profile.role, profile.uid])
 
@@ -280,19 +259,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     setCookView('orders')
   }
 
-  // Live order feed for customers — same pattern as the cook listener
-  // above, minus the unseen-badge diffing (customers don't get a
-  // notification bell for their own orders, just the live list/stat).
-  useEffect(() => {
-    if (profile.role !== 'customer') return
-    const unsubscribe = subscribeToCustomerOrders(profile.uid, setCustomerOrders)
-    return unsubscribe
-  }, [profile.role, profile.uid])
-
-  // Reorder from order history: replaces whatever's currently in the cart
-  // with this past order's lines (cart is single-kitchen, same as the rest
-  // of the app), closes the profile drawer, and drops the customer straight
-  // into checkout for that kitchen so they can review/edit before paying.
+  // Reorder: replace the cart with this past order and jump to checkout.
   function handleReorderFromHistory(kitchen: UserProfile, lines: CartLine[]) {
     setCart(lines)
     setCartKitchen(kitchen)
@@ -324,8 +291,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
       const updated = await updateKitchenProfile(profile.uid, {
         cuisines: selectedCuisines,
         budgetForTwo: budgetNum,
-        // Not editable any more — pass the current real values straight back
-        // so saving this form never changes the review-based rating.
         rating: profile.rating ?? null,
         reviewCount: profile.reviewCount ?? null,
       })
@@ -338,20 +303,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     }
   }
 
-  // ── Kitchen location (cook-only) ──
-  // Same geolocation-only pattern as LocationPicker's customer flow — a
-  // manually-typed kitchenLocation has no coordinates behind it, so
-  // distance-based delivery/self-pickup routing only works once a cook has
-  // used this at least once.
-  const [kitchenLocating, setKitchenLocating] = useState(false)
-  const [kitchenLocationError, setKitchenLocationError] = useState<string | null>(null)
-  const [kitchenLocationInput, setKitchenLocationInput] = useState(initialProfile.kitchenLocation ?? '')
-  const [kitchenLocationSaving, setKitchenLocationSaving] = useState(false)
-
-  // Manual text entry, geocoded the same way LocationPicker's customer-side
-  // manual save is — this is what lets two different typed addresses (e.g.
-  // testing cook + customer from the same device) resolve to two different,
-  // real coordinates instead of only working via "Use current location".
   async function handleSaveKitchenLocationText() {
     const trimmed = kitchenLocationInput.trim()
     if (!trimmed) {
@@ -407,15 +358,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
     )
   }
 
-  // ── Delivery partner's own location (delivery-only) ──
-  // Same geolocation-only pattern as kitchen location above. Without this
-  // set, this partner never counts as "nearby" a kitchen and won't get
-  // delivery offers at all (see notifyNearbyDeliveryPartners).
-  const [deliveryLocating, setDeliveryLocating] = useState(false)
-  const [deliveryLocationError, setDeliveryLocationError] = useState<string | null>(null)
-  const [deliveryLocationInput, setDeliveryLocationInput] = useState(initialProfile.deliveryLocation ?? '')
-  const [deliveryLocationSaving, setDeliveryLocationSaving] = useState(false)
-
   async function handleSaveDeliveryLocationText() {
     const trimmed = deliveryLocationInput.trim()
     if (!trimmed) {
@@ -429,7 +371,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
       const updated = await updateDeliveryLocation(profile.uid, trimmed, coords)
       setProfile(updated)
       if (!coords) {
-        setDeliveryLocationError("Saved, but couldn't pin an exact location for matching nearby deliveries — try a more specific address, or use current location instead.")
+        setDeliveryLocationError("Saved, but couldn't pin an exact location for matching nearby deliveries. Try a more specific address, or use current location instead.")
       }
     } catch {
       setDeliveryLocationError('Could not save your location. Please try again.')
@@ -511,6 +453,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
       setPhoneSaving(false)
     }
   }
+
   const RoleIcon = config.icon
   const initials = profile.name
     .split(' ')
@@ -612,29 +555,34 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
   return (
     <div className="min-h-screen bg-cream-50">
       {/* ── Top nav ── */}
-      {/* Full-bleed: no centered max-width wrapper, so the logo and avatar sit
-          at the true screen edges instead of floating inside a boxed column.
-          Horizontal padding matches CustomerDashboard's content padding
-          exactly, so the logo/avatar line up with the search bar and cards
-          below rather than sitting narrower than the page. */}
-      <header className="sticky top-0 z-40 border-b border-charcoal-900/8 bg-cream-50/80 backdrop-blur-md">
-        <div className="flex w-full items-center justify-between gap-4 px-6 py-4 sm:px-10 lg:px-16">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-chili-500 to-gold-500 shadow-sm">
-              <SteamMark className="h-5 w-5 text-white" />
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-gradient-to-r from-[#2a1a0e] via-[#9a3412] to-[#ea580c] shadow-lg">
+        <div className="flex w-full items-center justify-between gap-4 px-4 py-3 sm:px-8 lg:px-12">
+          {/* Brand */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/15 ring-2 ring-white/40 shadow-md">
+              <SteamMark className="h-6 w-6 text-white" />
             </div>
-            <span className="font-display text-xl font-semibold tracking-tight text-charcoal-900">KANA</span>
+            <span className="font-display text-[28px] font-black leading-none tracking-wide text-white drop-shadow-md">
+              KANA
+            </span>
           </div>
 
+          {/* Location: light pill, centred (desktop) */}
           {profile.role === 'customer' && (
-            <div className="hidden sm:block">
-              <LocationPicker profile={profile} onUpdated={setProfile} variant="bar" />
+            <div className="hidden min-w-0 flex-1 justify-center sm:flex">
+              <div className="w-full max-w-[600px]">
+                <div className={LOCATION_PILL}>
+                  <LocationPicker profile={profile} onUpdated={setProfile} variant="bar" />
+                </div>
+              </div>
             </div>
           )}
 
-          <div className="flex items-center gap-4">
+          {/* Actions */}
+          <div className="flex shrink-0 items-center gap-3">
             {profile.role === 'customer' && (
               <button
+                type="button"
                 onClick={() => {
                   if (!cartKitchen || cart.length === 0) return
                   setViewingKitchen(cartKitchen)
@@ -642,11 +590,11 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                 }}
                 disabled={cart.length === 0}
                 aria-label="View cart"
-                className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white border border-charcoal-900/10 text-charcoal-900/80 shadow-sm transition hover:text-chili-500 hover:border-chili-500/30 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-charcoal-900/80 disabled:hover:border-charcoal-900/10"
+                className="relative flex h-12 w-12 items-center justify-center rounded-full border-2 border-white bg-white/20 text-white shadow-md transition hover:scale-105 hover:bg-white hover:text-[#9a3412] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 disabled:hover:bg-white/20 disabled:hover:text-white"
               >
-                <ShoppingCart className="h-5 w-5" />
+                <ShoppingCart className="h-6 w-6" strokeWidth={2.2} />
                 {cartCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-chili-500 font-mono text-[9px] font-bold text-white shadow-sm">
+                  <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1 font-mono text-[11px] font-bold text-[#9a3412] shadow">
                     {cartCount > 9 ? '9+' : cartCount}
                   </span>
                 )}
@@ -655,40 +603,46 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
 
             {profile.role === 'cook' && (
               <button
+                type="button"
                 onClick={openOrders}
                 aria-label="Orders"
-                className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white border border-charcoal-900/10 text-charcoal-900/80 shadow-sm transition hover:text-chili-500 hover:border-chili-500/30"
+                className="relative flex h-12 w-12 items-center justify-center rounded-full border-2 border-white bg-white/20 text-white shadow-md transition hover:scale-105 hover:bg-white hover:text-[#9a3412]"
               >
-                <Bell className="h-5 w-5" />
+                <Bell className="h-6 w-6" strokeWidth={2.2} />
                 {unseenOrderCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-chili-500 font-mono text-[9px] font-bold text-white shadow-sm">
+                  <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1 font-mono text-[11px] font-bold text-[#9a3412] shadow">
                     {unseenOrderCount > 9 ? '9+' : unseenOrderCount}
                   </span>
                 )}
               </button>
             )}
 
-            {/* Avatar */}
             <button
               type="button"
               onClick={() => setIsProfileOpen(true)}
               aria-label="Open profile"
               title="Profile"
-              className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-gold-400 to-gold-600 font-body text-[14px] font-bold text-ink-950 shadow-md transition hover:scale-105"
+              className="relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-white/25 shadow-md transition hover:scale-105"
             >
-              {profile.photoUrl ? (
-                <img src={profile.photoUrl} alt={profile.name} className="h-full w-full object-cover" />
-              ) : (
-                initials
+              <User className="h-6 w-6 text-white" strokeWidth={2.2} />
+              {profile.photoUrl && (
+                <img
+                  src={profile.photoUrl}
+                  alt=""
+                  className="absolute inset-0 h-full w-full object-cover"
+                  onError={(e) => { e.currentTarget.style.display = 'none' }}
+                />
               )}
             </button>
           </div>
         </div>
 
-        {/* Location on its own row on small screens, where the header above hides it */}
+        {/* Location on its own row on small screens */}
         {profile.role === 'customer' && (
-          <div className="border-t border-charcoal-900/8 px-6 py-2.5 sm:hidden">
-            <LocationPicker profile={profile} onUpdated={setProfile} variant="bar" />
+          <div className="border-t border-white/15 px-4 py-2.5 sm:hidden">
+            <div className={LOCATION_PILL}>
+              <LocationPicker profile={profile} onUpdated={setProfile} variant="bar" />
+            </div>
           </div>
         )}
       </header>
@@ -701,278 +655,289 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
           onOpenKitchen={setViewingKitchen}
         />
       ) : (
-        <main className="mx-auto max-w-5xl px-6 py-10">
-          {/* ── Hero welcome ── */}
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="relative mb-8 overflow-hidden rounded-2xl bg-ink-950 p-8 text-cream-50"
-          >
-            {/* Background gradient orb */}
-            <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-gradient-to-br from-gold-400/25 to-transparent blur-3xl" />
-            <div className="pointer-events-none absolute -bottom-8 left-24 h-48 w-48 rounded-full bg-gradient-to-tr from-chili-500/15 to-transparent blur-2xl" />
-
-            <div className="relative">
-              <p className="font-mono text-[11px] uppercase tracking-widest text-gold-400/80">
-                {greeting}
-              </p>
-              <h1 className="mt-1.5 font-display text-4xl font-medium tracking-tight">
-                {profile.name} 👋
-              </h1>
-              <p className="mt-2 font-body text-[15px] text-cream-50/70">{config.tagline}</p>
-
-              {/* Role badge */}
-              <div className="mt-5 flex flex-wrap items-center gap-3">
-                <div className={`inline-flex items-center gap-2 rounded-full border ${config.border} ${config.bg} px-4 py-1.5`}>
-                  <RoleIcon className={`h-3.5 w-3.5 ${config.text}`} />
-                  <span className={`font-mono text-[11px] font-semibold uppercase tracking-widest ${config.text}`}>
-                    {config.label}
-                  </span>
-                </div>
-
-                {profile.role === 'cook' && (
-                  <button
-                    onClick={() => setCookView('menu')}
-                    className="inline-flex items-center gap-2 rounded-full bg-chili-500 px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-widest text-white shadow-sm transition hover:bg-chili-600"
-                  >
-                    Manage Menu
-                  </button>
-                )}
-
-                {profile.role === 'cook' && (
-                  <button
-                    onClick={openOrders}
-                    className="relative inline-flex items-center gap-2 rounded-full border border-cream-50/25 bg-white/5 px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-widest text-cream-50 shadow-sm transition hover:bg-white/10"
-                  >
-                    <ClipboardList className="h-3.5 w-3.5" />
-                    Orders
-                    {unseenOrderCount > 0 && (
-                      <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-chili-500 px-1 font-mono text-[9px] font-bold text-white">
-                        {unseenOrderCount > 9 ? '9+' : unseenOrderCount}
-                      </span>
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-          </motion.div>
-
-          {/* ── Stats row ── */}
-          <div className="mb-6 grid grid-cols-3 gap-4">
-            {config.stats.map((stat, i) => (
+        <main className="mx-auto w-full max-w-[1680px] px-4 py-7 sm:px-6 lg:px-10 2xl:px-12">
+          {profile.role === 'delivery' ? (
+            <DeliveryPartnerHome profile={profile} />
+          ) : (
+            <>
+              {/* ── Hero welcome ── */}
               <motion.div
-                key={stat.label}
-                variants={cardMotion}
-                initial="hidden"
-                animate="show"
-                custom={i + 1}
-                className="rounded-2xl border border-charcoal-900/8 bg-white p-5 shadow-sm"
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.5 }}
+                className="relative mb-8 overflow-hidden rounded-[28px] bg-ink-950 p-7 text-cream-50 shadow-xl sm:p-9 lg:p-11"
               >
-                <p className="font-display text-3xl font-medium text-charcoal-900">
-                  {profile.role === 'cook' && stat.label === 'Dishes listed'
-                    ? (dishCount ?? '—')
-                    : profile.role === 'cook' && stat.label === 'Orders received'
-                      ? cookOrders.length
-                      : profile.role === 'cook' && stat.label === 'Rating'
-                        ? (profile.rating != null ? profile.rating.toFixed(1) : '—')
-                        : stat.value}
-                </p>
-                <p className="mt-1 font-mono text-[11px] uppercase tracking-wide text-charcoal-900/50">
-                  {stat.label}
-                </p>
-              </motion.div>
-            ))}
-          </div>
+                <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-gradient-to-br from-gold-400/25 to-transparent blur-3xl" />
+                <div className="pointer-events-none absolute -bottom-8 left-24 h-48 w-48 rounded-full bg-gradient-to-tr from-chili-500/15 to-transparent blur-2xl" />
 
-          <div className="grid gap-4 lg:grid-cols-2">
-            {/* Account card */}
-            <motion.div
-              variants={cardMotion}
-              initial="hidden"
-              animate="show"
-              custom={4}
-              className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm"
-            >
-              <p className="font-mono text-[11px] uppercase tracking-widest text-charcoal-900/50">
-                Account details
-              </p>
-              <div className="mt-4 space-y-3">
-                <div>
-                  <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Name</p>
-                  <p className="mt-0.5 font-body text-[15px] font-semibold text-charcoal-900">{profile.name}</p>
-                </div>
-                <div>
-                  <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Email</p>
-                  <p className="mt-0.5 font-body text-[15px] text-charcoal-900">{profile.email}</p>
-                </div>
-                <div>
-                  <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Role</p>
-                  <p className={`mt-0.5 font-body text-[15px] font-semibold ${config.text}`}>{config.label}</p>
-                </div>
-              </div>
-            </motion.div>
-
-            {/* FSSAI card — cooks only */}
-            {profile.role === 'cook' ? (
-              <motion.div
-                variants={cardMotion}
-                initial="hidden"
-                animate="show"
-                custom={5}
-                className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm"
-              >
-                <p className="font-mono text-[11px] uppercase tracking-widest text-charcoal-900/50">
-                  FSSAI Certificate
-                </p>
-
-                {profile.fssaiVerified ? (
-                  <div className="mt-4">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="h-5 w-5 text-green-500" />
-                      <span className="font-body text-[14px] font-semibold text-green-600">FSSAI Verified</span>
-                    </div>
-                    <p className="mt-2 font-body text-[13px] text-charcoal-900/60">
-                      Your kitchen displays a verified trust badge, visible to customers.
-                    </p>
-                    {profile.fssaiNumber && (
-                      <p className="mt-1 font-mono text-[12px] text-charcoal-900/40">{profile.fssaiNumber}</p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="mt-4">
-                    <div className="flex items-center gap-2">
-                      <div className={`h-2 w-2 rounded-full ${profile.verificationStatus === 'pending' ? 'bg-gold-500' : profile.verificationStatus === 'rejected' ? 'bg-chili-500' : 'bg-charcoal-900/20'}`} />
-                      <span className="font-body text-[14px] font-semibold text-charcoal-900/70">
-                        {profile.verificationStatus === 'pending'
-                          ? 'Waiting for admin review'
-                          : profile.verificationStatus === 'rejected'
-                            ? 'Documents need changes'
-                            : 'Not submitted'}
-                      </span>
-                    </div>
-                    <p className="mt-2 font-body text-[13px] text-charcoal-900/60">
-                      Submit your FSSAI license number and certificate. The verified badge appears only after an admin reviews and approves your documents.
-                    </p>
-                    {profile.fssaiNumber && (
-                      <p className="mt-1 font-mono text-[12px] text-charcoal-900/45">Submitted license: {profile.fssaiNumber}</p>
-                    )}
-                    {profile.fssaiReviewNote && profile.verificationStatus === 'rejected' && (
-                      <p className="mt-2 rounded-lg bg-chili-500/5 px-3 py-2 font-body text-[12px] text-chili-600">{profile.fssaiReviewNote}</p>
-                    )}
-
-                    <div className="mt-4 rounded-xl border border-dashed border-gold-500/40 bg-cream-100 p-3.5">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={14}
-                        value={fssaiNumber}
-                        onChange={(e) => { setFssaiNumber(e.target.value.replace(/\D/g, '')); setFssaiError(null) }}
-                        placeholder="14-digit FSSAI number"
-                        className="w-full rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 font-body text-[13px] text-charcoal-900 outline-none focus:border-gold-500/50"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleFssaiNumberSubmit}
-                        disabled={fssaiSubmitting || fssaiNumber.length !== 14}
-                        className="mt-2 rounded-lg bg-charcoal-900 px-3 py-2 font-body text-xs font-semibold text-white disabled:opacity-40"
-                      >
-                        {fssaiSubmitting ? 'Submitting…' : 'Submit license for review'}
-                      </button>
-                      {fssaiError && (
-                        <p className="mt-1.5 font-body text-[12px] text-chili-500">{fssaiError}</p>
-                      )}
-                      {fssaiNumber.length > 0 && validateFssaiNumber(fssaiNumber) && (
-                        <p className="mt-1.5 font-body text-[12px] text-chili-500">{validateFssaiNumber(fssaiNumber)}</p>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Certificate photo — optional, independent of number verification */}
-                <div className="mt-4 border-t border-charcoal-900/8 pt-4">
-                  <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">
-                    Certificate photo <span className="normal-case">(optional)</span>
+                <div className="relative">
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-gold-400/80">
+                    {greeting}
                   </p>
-                  {profile.fssaiUrl && (
-                    <a
-                      href={profile.fssaiUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-2 inline-flex items-center gap-1.5 font-body text-[13px] font-semibold text-gold-600 hover:text-chili-500"
+                  <h1 className="mt-1.5 font-display text-4xl font-medium tracking-tight">
+                    {profile.name} 👋
+                  </h1>
+                  <p className="mt-2 font-body text-[15px] text-cream-50/70">{config.tagline}</p>
+
+                  <div className="mt-5 flex flex-wrap items-center gap-3">
+                    <div className={`inline-flex items-center gap-2 rounded-full border ${config.border} ${config.bg} px-4 py-1.5`}>
+                      <RoleIcon className={`h-3.5 w-3.5 ${config.text}`} />
+                      <span className={`font-mono text-[11px] font-semibold uppercase tracking-widest ${config.text}`}>
+                        {config.label}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+
+              {/* ── Stats row ── */}
+              <div className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-3 lg:gap-5">
+                {config.stats.map((stat, i) => (
+                  <motion.div
+                    key={stat.label}
+                    variants={cardMotion}
+                    initial="hidden"
+                    animate="show"
+                    custom={i + 1}
+                    className="group relative overflow-hidden rounded-[24px] border border-charcoal-900/8 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg sm:p-6"
+                  >
+                    <p className="font-display text-3xl font-medium text-charcoal-900">
+                      {profile.role === 'cook' && stat.label === 'Dishes listed'
+                        ? (dishCount ?? '—')
+                        : profile.role === 'cook' && stat.label === 'Orders received'
+                          ? cookOrders.length
+                          : profile.role === 'cook' && stat.label === 'Rating'
+                            ? (profile.rating != null ? profile.rating.toFixed(1) : '—')
+                            : stat.value}
+                    </p>
+                    <p className="mt-1 font-mono text-[11px] uppercase tracking-wide text-charcoal-900/50">
+                      {stat.label}
+                    </p>
+                  </motion.div>
+                ))}
+              </div>
+
+              {/* ── Cook workspace ── */}
+              <div className="min-w-0 space-y-7">
+                <section className="mx-auto w-full max-w-5xl">
+                  <div className="mb-4 text-center">
+                    <p className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-chili-600">Kitchen workspace</p>
+                    <h2 className="mt-1 font-display text-2xl font-semibold text-charcoal-900 sm:text-3xl">What would you like to do?</h2>
+                    <p className="mt-1 font-body text-sm text-charcoal-900/55">Manage your dishes or take care of incoming orders.</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setCookView('menu')}
+                      className="group flex min-h-[190px] flex-col items-start justify-between rounded-[28px] bg-chili-500 p-7 text-left text-white shadow-lg shadow-chili-500/15 transition duration-200 hover:-translate-y-1 hover:bg-chili-600 hover:shadow-xl sm:p-8"
                     >
-                      View uploaded certificate
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  )}
-                  <label className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-charcoal-900/15 bg-white py-2 font-body text-[13px] font-semibold text-charcoal-900 transition hover:border-gold-500/50">
-                    {fssaiFileUploading ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin text-gold-500" />
-                        Uploading…
-                      </>
-                    ) : (
-                      <>
-                        <Upload className="h-4 w-4" />
-                        {profile.fssaiUrl ? 'Replace certificate photo' : 'Upload certificate photo'}
-                      </>
-                    )}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,application/pdf"
-                      className="hidden"
-                      disabled={fssaiFileUploading}
-                      onChange={(e) => handleFssaiFileSelect(e.target.files?.[0] ?? null)}
-                    />
-                  </label>
-                  {fssaiFileError && (
-                    <p className="mt-1.5 font-body text-[12px] text-chili-500">{fssaiFileError}</p>
-                  )}
-                </div>
-              </motion.div>
-            ) : profile.role === 'delivery' ? (
-              /* Nudge card for delivery partners — the real list is the
-                 "Your deliveries" section below this grid. */
-              <motion.div
-                variants={cardMotion}
-                initial="hidden"
-                animate="show"
-                custom={5}
-                className="flex items-center justify-center rounded-2xl border border-dashed border-gold-500/30 bg-cream-100/50 p-6"
-              >
-                <div className="text-center">
-                  <div className={`mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${config.color}`}>
-                    <RoleIcon className="h-6 w-6 text-white" />
-                  </div>
-                  <p className="font-body text-[13px] text-charcoal-900/50">
-                    Delivery requests near you appear below as soon as a cook marks an order out for delivery — accept one to add it to your list.
-                  </p>
-                </div>
-              </motion.div>
-            ) : (
-              /* Placeholder card — admin only, for now */
-              <motion.div
-                variants={cardMotion}
-                initial="hidden"
-                animate="show"
-                custom={5}
-                className="flex items-center justify-center rounded-2xl border border-dashed border-charcoal-900/15 bg-cream-100/50 p-6"
-              >
-                <div className="text-center">
-                  <div className={`mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${config.color}`}>
-                    <RoleIcon className="h-6 w-6 text-white" />
-                  </div>
-                  <p className="font-body text-[13px] text-charcoal-900/50">
-                    More features coming soon for {config.label}s.
-                  </p>
-                </div>
-              </motion.div>
-            )}
-          </div>
+                      <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/15">
+                        <UtensilsCrossed className="h-7 w-7" />
+                      </span>
+                      <span className="mt-6 flex w-full items-end justify-between gap-4">
+                        <span>
+                          <span className="block font-display text-2xl font-semibold sm:text-3xl">Manage Menu</span>
+                          <span className="mt-1 block font-body text-sm text-white/80">Add dishes, update prices and availability</span>
+                        </span>
+                        <ChevronRightIcon className="mb-1 h-7 w-7 shrink-0 transition-transform group-hover:translate-x-1" />
+                      </span>
+                    </button>
 
-          {/* Delivery location — delivery partner-only. Needed before this
-              partner will show up as "nearby" for any kitchen's delivery
-              requests (see notifyNearbyDeliveryPartners in orderService.ts). */}
+                    <button
+                      type="button"
+                      onClick={openOrders}
+                      className="group relative flex min-h-[190px] flex-col items-start justify-between overflow-hidden rounded-[28px] bg-charcoal-900 p-7 text-left text-white shadow-lg shadow-charcoal-900/15 transition duration-200 hover:-translate-y-1 hover:bg-charcoal-800 hover:shadow-xl sm:p-8"
+                    >
+                      <span className="pointer-events-none absolute -right-8 -top-10 h-40 w-40 rounded-full border-[18px] border-gold-400/10" />
+                      <span className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gold-400/15 text-gold-300">
+                        <ClipboardList className="h-7 w-7" />
+                      </span>
+                      <span className="relative mt-6 flex w-full items-end justify-between gap-4">
+                        <span>
+                          <span className="block font-display text-2xl font-semibold sm:text-3xl">View Orders</span>
+                          <span className="mt-1 block font-body text-sm text-white/65">Review and manage customer orders</span>
+                        </span>
+                        <span className="flex items-center gap-2">
+                          {unseenOrderCount > 0 && (
+                            <span className="flex h-8 min-w-8 items-center justify-center rounded-full bg-gold-400 px-2 font-body text-sm font-black text-charcoal-900">
+                              {unseenOrderCount > 99 ? '99+' : unseenOrderCount}
+                            </span>
+                          )}
+                          <ChevronRightIcon className="mb-1 h-7 w-7 shrink-0 text-gold-300 transition-transform group-hover:translate-x-1" />
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                </section>
+
+                <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+                  {/* Account card */}
+                  <motion.div
+                    variants={cardMotion}
+                    initial="hidden"
+                    animate="show"
+                    custom={4}
+                    className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm"
+                  >
+                    <p className="font-mono text-[11px] uppercase tracking-widest text-charcoal-900/50">
+                      Account details
+                    </p>
+                    <div className="mt-4 space-y-3">
+                      <div>
+                        <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Name</p>
+                        <p className="mt-0.5 font-body text-[15px] font-semibold text-charcoal-900">{profile.name}</p>
+                      </div>
+                      <div>
+                        <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Email</p>
+                        <p className="mt-0.5 font-body text-[15px] text-charcoal-900">{profile.email}</p>
+                      </div>
+                      <div>
+                        <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Role</p>
+                        <p className={`mt-0.5 font-body text-[15px] font-semibold ${config.text}`}>{config.label}</p>
+                      </div>
+                    </div>
+                  </motion.div>
+
+                  {/* FSSAI card: cooks only */}
+                  {profile.role === 'cook' ? (
+                    <motion.div
+                      variants={cardMotion}
+                      initial="hidden"
+                      animate="show"
+                      custom={5}
+                      className="rounded-2xl border border-charcoal-900/8 bg-white p-6 shadow-sm"
+                    >
+                      <p className="font-mono text-[11px] uppercase tracking-widest text-charcoal-900/50">
+                        FSSAI Certificate
+                      </p>
+
+                      {profile.fssaiVerified ? (
+                        <div className="mt-4">
+                          <div className="flex items-center gap-2">
+                            <CheckCircle2 className="h-5 w-5 text-green-500" />
+                            <span className="font-body text-[14px] font-semibold text-green-600">FSSAI Verified</span>
+                          </div>
+                          <p className="mt-2 font-body text-[13px] text-charcoal-900/60">
+                            Your kitchen displays a verified trust badge, visible to customers.
+                          </p>
+                          {profile.fssaiNumber && (
+                            <p className="mt-1 font-mono text-[12px] text-charcoal-900/40">{profile.fssaiNumber}</p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mt-4">
+                          <div className="flex items-center gap-2">
+                            <div className={`h-2 w-2 rounded-full ${profile.verificationStatus === 'pending' ? 'bg-gold-500' : profile.verificationStatus === 'rejected' ? 'bg-chili-500' : 'bg-charcoal-900/20'}`} />
+                            <span className="font-body text-[14px] font-semibold text-charcoal-900/70">
+                              {profile.verificationStatus === 'pending'
+                                ? 'Waiting for admin review'
+                                : profile.verificationStatus === 'rejected'
+                                  ? 'Documents need changes'
+                                  : 'Not submitted'}
+                            </span>
+                          </div>
+                          <p className="mt-2 font-body text-[13px] text-charcoal-900/60">
+                            Submit your FSSAI license number and certificate. The verified badge appears only after an admin reviews and approves your documents.
+                          </p>
+                          {profile.fssaiNumber && (
+                            <p className="mt-1 font-mono text-[12px] text-charcoal-900/45">Submitted license: {profile.fssaiNumber}</p>
+                          )}
+                          {profile.fssaiReviewNote && profile.verificationStatus === 'rejected' && (
+                            <p className="mt-2 rounded-lg bg-chili-500/5 px-3 py-2 font-body text-[12px] text-chili-600">{profile.fssaiReviewNote}</p>
+                          )}
+
+                          <div className="mt-4 rounded-xl border border-dashed border-gold-500/40 bg-cream-100 p-3.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={14}
+                              value={fssaiNumber}
+                              onChange={(e) => { setFssaiNumber(e.target.value.replace(/\D/g, '')); setFssaiError(null) }}
+                              placeholder="14-digit FSSAI number"
+                              className="w-full rounded-lg border border-charcoal-900/15 bg-white px-3 py-2 font-body text-[13px] text-charcoal-900 outline-none focus:border-gold-500/50"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleFssaiNumberSubmit}
+                              disabled={fssaiSubmitting || fssaiNumber.length !== 14}
+                              className="mt-2 rounded-lg bg-charcoal-900 px-3 py-2 font-body text-xs font-semibold text-white disabled:opacity-40"
+                            >
+                              {fssaiSubmitting ? 'Submitting…' : 'Submit license for review'}
+                            </button>
+                            {fssaiError && (
+                              <p className="mt-1.5 font-body text-[12px] text-chili-500">{fssaiError}</p>
+                            )}
+                            {fssaiNumber.length > 0 && validateFssaiNumber(fssaiNumber) && (
+                              <p className="mt-1.5 font-body text-[12px] text-chili-500">{validateFssaiNumber(fssaiNumber)}</p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="mt-4 border-t border-charcoal-900/8 pt-4">
+                        <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">
+                          Certificate photo <span className="normal-case">(optional)</span>
+                        </p>
+                        {profile.fssaiUrl && (
+                          <a
+                            href={profile.fssaiUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-2 inline-flex items-center gap-1.5 font-body text-[13px] font-semibold text-gold-600 hover:text-chili-500"
+                          >
+                            View uploaded certificate
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                        <label className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-charcoal-900/15 bg-white py-2 font-body text-[13px] font-semibold text-charcoal-900 transition hover:border-gold-500/50">
+                          {fssaiFileUploading ? (
+                            <>
+                              <Loader2 className="h-4 w-4 animate-spin text-gold-500" />
+                              Uploading…
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="h-4 w-4" />
+                              {profile.fssaiUrl ? 'Replace certificate photo' : 'Upload certificate photo'}
+                            </>
+                          )}
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,application/pdf"
+                            className="hidden"
+                            disabled={fssaiFileUploading}
+                            onChange={(e) => handleFssaiFileSelect(e.target.files?.[0] ?? null)}
+                          />
+                        </label>
+                        {fssaiFileError && (
+                          <p className="mt-1.5 font-body text-[12px] text-chili-500">{fssaiFileError}</p>
+                        )}
+                      </div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      variants={cardMotion}
+                      initial="hidden"
+                      animate="show"
+                      custom={5}
+                      className="flex items-center justify-center rounded-2xl border border-dashed border-charcoal-900/15 bg-cream-100/50 p-6"
+                    >
+                      <div className="text-center">
+                        <div className={`mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${config.color}`}>
+                          <RoleIcon className="h-6 w-6 text-white" />
+                        </div>
+                        <p className="font-body text-[13px] text-charcoal-900/50">
+                          More features coming soon for {config.label}s.
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Delivery location: delivery partner only */}
           {profile.role === 'delivery' && (
             <motion.div
               variants={cardMotion}
@@ -988,7 +953,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                 <MapPin className="h-4 w-4 text-gold-500" />
               </div>
               <p className="mt-1 font-body text-[13px] text-charcoal-900/60">
-                Only delivery partners near a kitchen are notified about its deliveries — set this so requests actually reach you.
+                Only delivery partners near a kitchen are notified about its deliveries. Set this so requests actually reach you.
               </p>
 
               <div className="mt-4 rounded-xl border border-dashed border-gold-500/40 bg-cream-100 p-3.5">
@@ -1044,7 +1009,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
             </motion.div>
           )}
 
-          {/* Delivery orders — delivery partner-only */}
+          {/* Delivery orders: delivery partner only */}
           {profile.role === 'delivery' && (
             <motion.div
               variants={cardMotion}
@@ -1057,7 +1022,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
             </motion.div>
           )}
 
-          {/* Kitchen profile — cook-only: cuisines, budget for two, rating */}
+          {/* Kitchen profile: cook only */}
           {profile.role === 'cook' && (
             <motion.div
               variants={cardMotion}
@@ -1073,10 +1038,9 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                 <UtensilsCrossed className="h-4 w-4 text-gold-500" />
               </div>
               <p className="mt-1 font-body text-[13px] text-charcoal-900/60">
-                This is what customers see on your kitchen card while browsing — keep it accurate.
+                This is what customers see on your kitchen card while browsing. Keep it accurate.
               </p>
 
-              {/* Kitchen location — needed for distance-based delivery/self-pickup routing */}
               <div className="mt-5 rounded-xl border border-dashed border-gold-500/40 bg-cream-100 p-3.5">
                 <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">Kitchen location</p>
                 <p className="mt-1 font-body text-[13px] text-charcoal-900">
@@ -1131,7 +1095,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                 )}
               </div>
 
-              {/* Cuisines */}
               <div className="mt-5">
                 <p className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">
                   Cuisines you cook
@@ -1157,7 +1120,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                 </div>
               </div>
 
-              {/* Budget for two + rating (for now) */}
               <div className="mt-5 grid gap-4 sm:grid-cols-3">
                 <div>
                   <label className="font-mono text-[10px] uppercase tracking-wide text-charcoal-900/40">
@@ -1234,6 +1196,21 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
               </div>
             </motion.div>
           )}
+
+          {profile.role === 'cook' && (
+            <section className="mt-5 rounded-[24px] border border-charcoal-900/10 bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-chili-600">Customer voice</p>
+                  <h2 className="mt-1 font-display text-2xl font-semibold text-charcoal-900">Recent reviews</h2>
+                </div>
+                <span className="rounded-full bg-[#fff1df] px-3 py-1.5 font-body text-xs font-bold text-charcoal-900">
+                  {cookReviews.length} {cookReviews.length === 1 ? 'review' : 'reviews'}
+                </span>
+              </div>
+              <CookReviews reviews={cookReviews} orders={cookOrders} dishes={cookDishes} />
+            </section>
+          )}
         </main>
       )}
 
@@ -1241,7 +1218,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
       <AnimatePresence>
         {isProfileOpen && (
           <>
-            {/* Backdrop */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1250,16 +1226,15 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
               onClick={() => setIsProfileOpen(false)}
               className="fixed inset-0 z-50 bg-ink-950/40 backdrop-blur-sm"
             />
-            
-            {/* Panel */}
+
             <motion.div
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-sm flex-col border-l border-charcoal-900/10 bg-cream-50 shadow-2xl"
+              className="fixed bottom-0 right-0 top-0 z-50 flex w-full md:w-1/2 flex-col border-l border-charcoal-900/10 bg-cream-50 shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-charcoal-900/10 px-6 py-5 bg-white">
+              <div className="flex items-center justify-between border-b border-charcoal-900/10 bg-white px-6 py-5">
                 <h2 className="font-display text-xl font-semibold text-charcoal-900">Profile</h2>
                 <button
                   onClick={() => setIsProfileOpen(false)}
@@ -1268,9 +1243,8 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              
+
               <div className="flex-1 overflow-y-auto px-6 py-8">
-                {/* Profile Header */}
                 <div className="mb-8 flex flex-col items-center text-center">
                   <div className="relative mb-4">
                     <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-gold-400 to-gold-600 font-body text-3xl font-bold text-ink-950 shadow-lg">
@@ -1301,7 +1275,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                   <h3 className="font-display text-2xl font-semibold text-charcoal-900">{profile.name}</h3>
                   <p className="mt-1 font-body text-[15px] text-charcoal-900/60">{profile.email}</p>
 
-                  {/* Phone number */}
                   <div className="mt-3 w-full">
                     {isEditingPhone ? (
                       <div className="rounded-xl border border-dashed border-gold-500/40 bg-white p-3 text-left">
@@ -1357,8 +1330,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                     </span>
                   </div>
                 </div>
-                
-                {/* Delivery location — customers only */}
+
                 {profile.role === 'customer' && (
                   <div className="mb-8">
                     <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-charcoal-900/50">
@@ -1368,10 +1340,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                   </div>
                 )}
 
-                {/* Stats Summary — dark card with a soft glowing border, each
-                    row highlights on hover. Values mirror the same real
-                    dishCount/profile.rating used on the main dashboard, not
-                    the static placeholders in ROLE_CONFIG. */}
                 <div className="relative mb-8 overflow-hidden rounded-2xl bg-ink-950 p-5 shadow-[0_0_0_1px_rgba(234,179,8,0.25),0_0_24px_rgba(234,179,8,0.15)] transition-shadow duration-300 hover:shadow-[0_0_0_1px_rgba(234,179,8,0.4),0_0_36px_rgba(234,179,8,0.25)]">
                   <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-gradient-to-br from-gold-400/25 to-transparent blur-3xl" />
                   <div className="pointer-events-none absolute -bottom-8 left-10 h-32 w-32 rounded-full bg-gradient-to-tr from-chili-500/15 to-transparent blur-2xl" />
@@ -1403,9 +1371,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                   </div>
                 </div>
 
-                {/* Customer reviews — cooks only. Shows what each customer
-                    ordered, their rating, comment and photos, and lets the
-                    kitchen reply. */}
                 {profile.role === 'cook' && (
                   <div className="mb-8">
                     <div className="mb-3 flex items-center justify-between">
@@ -1416,10 +1381,6 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                   </div>
                 )}
 
-                {/* Order history — customers only. Just a heading + count
-                    here; the actual list (which only grows) opens in its
-                    own sub-panel via isOrderHistoryOpen below, instead of
-                    making this profile panel scroll forever. */}
                 {profile.role === 'customer' && (
                   <div className="mb-8">
                     <button
@@ -1438,7 +1399,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
                   </div>
                 )}
               </div>
-              
+
               <div className="border-t border-charcoal-900/10 bg-white p-6">
                 <button
                   onClick={handleLogout}
@@ -1454,7 +1415,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
         )}
       </AnimatePresence>
 
-      {/* ── Order History sub-panel — layered above the profile panel ── */}
+      {/* ── Order History sub-panel ── */}
       <AnimatePresence>
         {isOrderHistoryOpen && (
           <>
@@ -1473,7 +1434,7 @@ export default function Dashboard({ profile: initialProfile }: DashboardProps) {
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className="fixed bottom-0 right-0 top-0 z-[60] flex w-full max-w-sm flex-col border-l border-charcoal-900/10 bg-cream-50 shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-charcoal-900/10 px-6 py-5 bg-white">
+              <div className="flex items-center justify-between border-b border-charcoal-900/10 bg-white px-6 py-5">
                 <h2 className="font-display text-xl font-semibold text-charcoal-900">Order History</h2>
                 <button
                   onClick={() => setIsOrderHistoryOpen(false)}

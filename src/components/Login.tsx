@@ -4,6 +4,7 @@ import { Eye, EyeOff, AlertCircle } from 'lucide-react'
 import SteamMark from './SteamMark'
 import { loginUser, loginWithGoogle, firebaseErrorMessage } from '../lib/authService'
 import type { UserProfile } from '../types'
+import ForgotPassword from '../components/ForgotPassword'
 
 interface LoginProps {
   onNavigateRegister?: () => void
@@ -147,36 +148,37 @@ export default function Login({ onNavigateRegister, onAuthSuccess }: LoginProps)
               />
             </motion.div>
 
-            <motion.div variants={fieldMotion} initial="hidden" animate="show" custom={1}>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label htmlFor="password" className="block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80">
-                  Password
-                </label>
-                <a href="#" className="font-body text-[13px] font-semibold text-gold-500 hover:text-chili-500">
-                  Forgot?
-                </a>
-              </div>
-              <div className="relative">
-                <input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="input-field pr-11"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-charcoal-600/60 hover:text-charcoal-900"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
-                </button>
-              </div>
-            </motion.div>
+<motion.div variants={fieldMotion} initial="hidden" animate="show" custom={1}>
+  <div className="mb-1.5 flex items-center justify-between">
+    <label
+      htmlFor="password"
+      className="block font-mono text-[11.5px] font-semibold uppercase tracking-widest text-charcoal-900/80"
+    >
+      Password
+    </label>
+    <ForgotPassword identifier={identifier} />
+  </div>
+  <div className="relative">
+    <input
+      id="password"
+      type={showPassword ? 'text' : 'password'}
+      required
+      autoComplete="current-password"
+      value={password}
+      onChange={(e) => setPassword(e.target.value)}
+      placeholder="••••••••"
+      className="input-field pr-11"
+    />
+    <button
+      type="button"
+      onClick={() => setShowPassword((v) => !v)}
+      aria-label={showPassword ? 'Hide password' : 'Show password'}
+      className="absolute right-3 top-1/2 -translate-y-1/2 text-charcoal-900/50 hover:text-charcoal-900"
+    >
+      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+  </div>
+</motion.div>
 
             {/* Error message */}
             <AnimatePresence>
